@@ -1,0 +1,86 @@
+schema_version: 1
+frontmatter:
+  name: source-anchored-pilot
+  description: Source-anchored pilot exercising HTML DOM anchoring with exclusions, absence mode, observation ledgers, release_range, 4-state verification_status, statix rules, and ablation ledgers.
+  tags:
+    - nix
+    - anchored
+    - docs
+profile_defs:
+  frontier:
+    description: Frontier model profile
+    default_mode: full
+  small:
+    description: Small model profile
+    default_mode: full
+  legacy:
+    description: Legacy model profile
+    default_mode: full
+hook_triggers:
+  - statix
+id: source-anchored-pilot
+title: Source Anchored Pilot
+nodes:
+  - kind: section
+    id: sec-anchored-docs
+    title: Source-Anchored Guidance
+    children:
+      - kind: prose
+        id: prose-html-anchored
+        origin: derived
+        verification_status: verified
+        body: Pin HTML documentation sections with DOM exclusions so ambient navigation and timestamp churn do not trigger false drift.
+        reasons:
+          - audience: agent
+            text: Rely on pinned spec prose rather than transient navigation chrome.
+        citations:
+          - source_id: docs-web
+            mode: cite
+            notes: Anchored to article#spec with excluded chrome selectors.
+      - kind: prose
+        id: prose-absence-flag
+        origin: derived
+        verification_status: unsupported
+        body: Do not pass `--unsupported-flag` to flake commands because the pinned flag catalog omits it.
+        citations:
+          - source_id: flake-docs
+            mode: absence
+            verification_status: unsupported
+            notes: Pinned flag catalog omits --unsupported-flag.
+      - kind: prose
+        id: prose-unanchored-ref
+        origin: derived
+        verification_status: partial
+        body: Cross-check experimental CLI options against the release manual before adopting them.
+        citations:
+          - source_id: ref-manual
+            mode: cite
+            notes: Bibliographic reference without pinned file snapshot.
+      - kind: prose
+        id: prose-unverified-tip
+        origin: original
+        verification_status: unverified
+        body: Prefer minimal flake inputs to keep evaluation latency predictable.
+      - kind: observation
+        id: obs-release-compat
+        ledger_id: runtime-obs
+        entry_id: obs-1
+        subject: nix-eval-behavior
+        body: Verified flake evaluation behavior across pinned Nix releases starting at 2.18.0.
+      - kind: linter_rule
+        id: rule-statix-bool
+        target: statix
+        rule: W01
+        cost_class: fast
+        scope: workspace
+        autofixable: true
+        tags:
+          - nix
+          - hygiene
+        skill_projection: omit
+        fragment:
+          disabled:
+            - bool_comparison
+          ignore:
+            - .direnv
+            - result

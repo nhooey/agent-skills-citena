@@ -1,0 +1,56 @@
+schema_version: 1
+sources:
+  docs-web:
+    path: docs/guide.html
+    witness:
+      witness_id: w-docs-web
+      kind: web_doc
+      url: https://example.invalid/docs/guide
+      snapshot_sha256: sha256:5676c342cf4952f4dda8014faba030a7c48ccfb5f01721ebc26e9e59f6303163
+      retrieved_at: "2026-04-01T12:00:00Z"
+    container:
+      kind: html_element
+      selector: article#spec
+      exclude:
+        - .copy-button
+        - nav.toc
+        - .last-updated
+        - time
+    span:
+      exact: |-
+        First pinned sentence.
+
+        Second pinned sentence.
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:5676c342cf4952f4dda8014faba030a7c48ccfb5f01721ebc26e9e59f6303163
+      container_exact_sha256: sha256:f25d8b5400c5fed40acc29828d3e3eef41b5c6354901d884acdb8e96da7963f3
+      container_norm_sha256: sha256:f25d8b5400c5fed40acc29828d3e3eef41b5c6354901d884acdb8e96da7963f3
+      quote_sha256: sha256:cbacd9f9418a327bdd0f8192d5e8c43fd12e70e35aa2f63b18ddf451e586ff4c
+  flake-docs:
+    path: docs/flakes.md
+    witness:
+      witness_id: w-flake-docs
+      kind: git_span
+      repo: https://example.invalid/org/flakes.git
+      rev: 0123456789abcdef
+      path: docs/flakes.md
+    container:
+      kind: paragraph
+      heading_path:
+        - flake-outputs
+      index: 0
+    span:
+      exact: "Supported flags:"
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:dd05bdf2f8ed802abb6645a182dfbc52db5c2767bb4410aa828dfd3bfe6ef4a8
+      container_exact_sha256: sha256:8f4e015856b9c6f358cf0087ca62a8d8a1055bd8e6614ce6e337426238565083
+      container_norm_sha256: sha256:8f4e015856b9c6f358cf0087ca62a8d8a1055bd8e6614ce6e337426238565083
+      quote_sha256: sha256:be6832387082efbbed12f37f76dde7db6e126fc1e7a9f058edd40e2cd294fa5c
+  ref-manual:
+    witness:
+      witness_id: w-ref-manual
+      kind: bibliographic
+      publisher: Example Docs
+      year: 2026

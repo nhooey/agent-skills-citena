@@ -1,0 +1,24 @@
+schema_version: 1
+works:
+  work-functional-core:
+    work_id: work-functional-core
+    title: Functional Core, Imperative Shell
+    authors:
+      - G. Bernhardt
+    year: 2012
+    url: https://example.invalid/works/functional-core
+sources:
+  arch-book:
+    witness:
+      witness_id: w-arch-book
+      kind: bibliographic
+      work_id: work-functional-core
+      publisher: Example Press
+      year: 2012
+      pages: 14-29
+  sibling-skill:
+    witness:
+      witness_id: w-sibling-skill
+      kind: web_doc
+      url: https://example.invalid/org/skills/core-design
+      title: Core Design Skill

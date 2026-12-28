@@ -1,0 +1,14 @@
+schema_version: 1
+ledger_id: runtime-obs
+entries:
+  - id: obs-1
+    subject: nix-eval-behavior
+    observed_at: "2026-04-01T12:00:00Z"
+    outcome: confirmed
+    artifact_hashes: {}
+    max_age_days: 90
+    release_range:
+      since: "2.18.0"
+      changed_in: "2.24.0"
+      differs_in: "2.25.0"
+      fails_in: "2.26.0"

@@ -1,0 +1,23 @@
+schema_version: 1
+sources:
+  flake-docs:
+    path: docs/flakes.md
+    witness:
+      witness_id: w-flake-docs
+      kind: git_span
+      repo: https://example.invalid/org/flakes.git
+      rev: 0123456789abcdef
+      path: docs/flakes.md
+    container:
+      kind: paragraph
+      heading_path:
+        - flake-outputs
+      index: 0
+    span:
+      exact: "Supported flags:"
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:dd05bdf2f8ed802abb6645a182dfbc52db5c2767bb4410aa828dfd3bfe6ef4a8
+      container_exact_sha256: sha256:8f4e015856b9c6f358cf0087ca62a8d8a1055bd8e6614ce6e337426238565083
+      container_norm_sha256: sha256:8f4e015856b9c6f358cf0087ca62a8d8a1055bd8e6614ce6e337426238565083
+      quote_sha256: sha256:be6832387082efbbed12f37f76dde7db6e126fc1e7a9f058edd40e2cd294fa5c

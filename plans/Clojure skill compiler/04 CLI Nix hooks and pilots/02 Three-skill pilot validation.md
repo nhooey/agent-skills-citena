@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - public-library-facade-and-offline-cli
 touches:

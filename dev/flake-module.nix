@@ -45,6 +45,7 @@
           ../.cljfmt.edn
           ../deps.edn
           ../resources
+          ../spec
           ../src
           ../test
           ../tests.edn
@@ -85,6 +86,23 @@
           src = cljSrc;
           nativeBuildInputs = [ pkgs.clj-kondo ];
         } (builtins.readFile ../tools/check-clj-kondo);
+
+        conformance-jvm = pkgs.runCommand "agent-skills-citena-conformance-jvm" {
+          inherit depsCache;
+          agentSkillsCitenaBin = "${self.packages.${system}.agent-skills-citena-jvm}/bin/agent-skills-citena";
+          src = cljSrc;
+          nativeBuildInputs = [
+            pinnedClojure
+            pinnedJdk
+          ];
+        } (builtins.readFile ../tools/check-conformance-cli);
+
+        nix-hooks = import ../test/nix {
+          inherit pkgs;
+          agent-skills-citena = self.packages.${system}.agent-skills-citena-jvm;
+          skillLib = self.lib;
+          fixturesDir = ../spec/fixtures;
+        };
 
         schemas = pkgs.runCommand "agent-skills-citena-schemas-check" {
           inherit depsCache;
@@ -169,6 +187,10 @@
           yamlfmt.enable = true;
         };
         settings = {
+          global.excludes = [
+            "spec/fixtures/**"
+            "test/nix/samples/**"
+          ];
           formatter.markdown-sentence-per-line = {
             command = lib.getExe sentencePerLineCheck;
             includes = [ "*.md" ];

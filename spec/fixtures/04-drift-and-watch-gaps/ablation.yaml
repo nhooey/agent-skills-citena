@@ -1,0 +1,21 @@
+schema_version: 1
+ledger_id: ablation
+entries:
+  - id: ab-expired-1
+    subject: ablation
+    observed_at: "2025-01-01T00:00:00Z"
+    outcome: confirmed
+    artifact_hashes: {}
+    max_age_days: 30
+    details:
+      profile: frontier
+      model_id: pilot-eval-model
+      trials_k: 5
+      with_skill:
+        pass_at_k: 1.0
+        pass_pow_k: 0.9
+      without_skill:
+        pass_at_k: 0.6
+        pass_pow_k: 0.3
+      token_delta: 200
+      grader_kind: deterministic
