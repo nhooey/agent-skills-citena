@@ -42,7 +42,7 @@
                           :private true
                           :visibility :private}
                          {:witness_id "w-rust-guide"
-                          :kind :git_span
+                          :kind :git_file
                           :repo "https://example.invalid/rust-guide"
                           :rev "0123456789abcdef"
                           :path "docs/errors.md"})
@@ -214,7 +214,7 @@
       (is (some #(= :policy/custom-rule %) (:failures (:value res)))))))
 
 (deftest drift-and-recover-test
-  (testing "drift detects quote-drift and recover proposes non-mutating candidates"
+  (testing "drift detects quote_drift and recover proposes non-mutating candidates"
     (let [proj (sample-project)
           fresh (api/drift proj {:source-store fresh-store})
           drifted (api/drift proj {:source-store drifted-store})
@@ -222,7 +222,7 @@
       (is (result/ok? fresh))
       (is (= 0 (get-in fresh [:value :summary :failed])))
       (is (result/ok? drifted))
-      (is (pos? (get-in drifted [:value :summary :quote-drift])))
+      (is (pos? (get-in drifted [:value :summary :quote_drift])))
       (is (result/ok? rec) (pr-str rec))
       (is (false? (:mutated (:value rec))))
       (is (= 1 (count (:proposals (:value rec))))))))
@@ -322,7 +322,7 @@
       (is (result/ok? locked) (pr-str locked))
       (is (= ["summary"] (:updated_ids (:value locked))))
       (is (string? (:lock-json (:value locked))))
-      (let [proj-locked (assoc proj :synth-lock-json (:lock-json (:value locked)))
+      (let [proj-locked (assoc proj :synth-lock (:lock (:value locked)))
             plan-after (api/synth-plan proj-locked)]
         (is (result/ok? plan-after) (pr-str plan-after))
         (is (true? (:up_to_date? (:value plan-after))))))))

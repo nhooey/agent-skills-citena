@@ -14,6 +14,7 @@
    [agent-skills-citena.schema :as schema]
    [cheshire.core :as json]
    [citena.api :as citena-api]
+   [citena.frontends.manifests :as manifests]
    [citena.ir :as ir]
    [citena.privacy :as privacy]
    [citena.result :as result]
@@ -21,9 +22,7 @@
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
-   (clojure.lang RestFn)
    (java.io File)
-   (java.lang.reflect Method)
    (java.nio.file Files LinkOption Path)))
 
 (def ^:private linter-rule-citena-leaf-schema
@@ -38,15 +37,6 @@
 (def skill-leaf-handlers
   "Default `:leaf-handlers` map registering `:linter_rule` with `citena.api`."
   {:linter_rule {:schema linter-rule-citena-leaf-schema}})
-
-(defn- fn-arity-count
-  [f arity]
-  (or (and (instance? RestFn f)
-           (<= (.getRequiredArity ^RestFn f) arity))
-      (boolean (some (fn [^Method m]
-                       (and (= "invoke" (.getName m))
-                            (== arity (.getParameterCount m))))
-                     (.getDeclaredMethods (class f))))))
 
 (defn- normalize-rel-path
   [rel-path]
@@ -94,45 +84,37 @@
     (instance? Path spec) (read-contained-file ^Path spec rel-path)
 
     (ifn? spec)
-    (cond
-      (fn-arity-count spec 3) (spec source-id rel-path overlay)
-      (fn-arity-count spec 2) (spec rel-path overlay)
-      (fn-arity-count spec 1) (spec rel-path)
-      :else nil)
+    (spec {:source-id source-id
+           :path rel-path
+           :overlay overlay})
 
     :else nil))
 
 (defn make-source-store
-  "Adapts an offline `--source TREE` override specification into the 3-arg
-  `(fn [source-id rel-path overlay] bytes-or-str-or-nil)` `:source-store` seam
-  expected by `citena.api`, with zero network access.
+  "Adapts an offline `--source TREE` override specification into the canonical
+  1-arg `(fn [{:keys [source-id path overlay]}] bytes-or-str-or-nil)`
+  `:source-store` seam expected by `citena.api`, with zero network access.
 
   Supported `source-spec` forms:
   - `nil` — returns `nil`.
   - `{source-id entry}` map where each `entry` may be:
     - an in-memory `{rel-path utf8-str-or-bytes}` map,
     - a direct UTF-8 `String` or `byte[]` snapshot,
-    - a 1-arg `(fn [rel-path])`, 2-arg `(fn [rel-path overlay])`, or 3-arg
-      `(fn [source-id rel-path overlay])` lookup function,
+    - a 1-arg `(fn [{:keys [source-id path overlay]}])` lookup function,
     - a local `java.io.File` or `java.nio.file.Path` directory/file root
       (checked with path-traversal containment).
-  - A 2-arg or 3-arg lookup function passed directly."
+  - A 1-arg `(fn [{:keys [source-id path overlay]}])` lookup function passed
+    directly."
   [source-spec]
   (cond
     (nil? source-spec) nil
 
     (map? source-spec)
-    (fn [source-id rel-path overlay]
+    (fn [{:keys [source-id path overlay]}]
       (if (contains? source-spec source-id)
-        (resolve-source-entry (get source-spec source-id) source-id rel-path overlay)
-        (when (contains? source-spec [source-id rel-path])
-          (get source-spec [source-id rel-path]))))
-
-    (ifn? source-spec)
-    (if (fn-arity-count source-spec 3)
-      source-spec
-      (fn [source-id rel-path _overlay]
-        (source-spec source-id rel-path)))
+        (resolve-source-entry (get source-spec source-id) source-id path overlay)
+        (when (contains? source-spec [source-id path])
+          (get source-spec [source-id path]))))
 
     :else source-spec))
 
@@ -170,6 +152,93 @@
     :else
     (result/ok nil)))
 
+(def ^:private canonical-citena-project-keys
+  [:defaults :sources :citations :synth-lock :watch])
+
+(defn- collect-raw-ledger-entries
+  [raw-files]
+  (let [top (when (contains? raw-files "ledger.yaml")
+              [["ledger.yaml" (get raw-files "ledger.yaml")]])
+        nested (->> raw-files
+                    (filter (fn [[k _]]
+                              (and (string? k)
+                                   (string/starts-with? k "ledgers/")
+                                   (string/ends-with? k ".yaml"))))
+                    (sort-by key))]
+    (vec (concat top nested))))
+
+(defn normalize-raw-files
+  "Lowers an optional `:raw-files` `{relative-path utf8-string-or-bytes}` map
+  (such as the output of `citena.shell.fs/read-project-dir`) into canonical
+  parsed project keys (`:skill`, `:sources`, `:citations`, `:watch`,
+  `:synth-lock`, `:ledgers`) and removes `:raw-files`."
+  [project]
+  (if-not (and (map? project) (some? (:raw-files project)))
+    (result/ok project)
+    (let [raw-files (:raw-files project)]
+      (if-not (map? raw-files)
+        (result/err :frontend/invalid-raw-files
+                    "raw-files must be a map of {relative-path content}"
+                    [:raw-files])
+        (let [[skill-path skill-raw]
+              (when (and (nil? (:skill project)) (nil? (:skill-yaml project)))
+                (manifests/find-first-file raw-files ["skill.yaml" "skill.yml" "skill.json"]))
+              [src-path src-raw]
+              (when (nil? (:sources project))
+                (manifests/find-first-file raw-files ["sources.yaml"]))
+              [cit-path cit-raw]
+              (when (nil? (:citations project))
+                (manifests/find-first-file raw-files ["citations.yaml"]))
+              [watch-path watch-raw]
+              (when (nil? (:watch project))
+                (manifests/find-first-file raw-files ["watch.yaml"]))
+              lock-raw (when (nil? (:synth-lock project))
+                         (get raw-files "synth.lock.json"))
+              ledger-entries (collect-raw-ledger-entries raw-files)]
+          (result/let-ok [[parsed-skill parsed-src parsed-cit parsed-watch parsed-lock parsed-ledgers]
+                          (result/collect
+                           [(cond
+                              (nil? skill-path) (result/ok nil)
+                              (string/ends-with? (string/lower-case skill-path) ".json")
+                              (result/bind (manifests/decode-file-content skill-raw [:skill])
+                                           #(manifests/parse-json-string % [:skill]))
+                              :else
+                              (manifests/parse-yaml-file skill-path skill-raw))
+                            (if src-path
+                              (manifests/parse-yaml-file src-path src-raw)
+                              (result/ok nil))
+                            (if cit-path
+                              (manifests/parse-yaml-file cit-path cit-raw)
+                              (result/ok nil))
+                            (if watch-path
+                              (result/bind
+                               (manifests/parse-yaml-file watch-path watch-raw)
+                               (fn [v]
+                                 (if (nil? v)
+                                   (result/err :schema/invalid
+                                               "watch.yaml must contain a mapping with schema_version and watch"
+                                               [:watch])
+                                   (result/ok v))))
+                              (result/ok nil))
+                            (if (some? lock-raw)
+                              (result/bind (manifests/decode-file-content lock-raw [:synth-lock])
+                                           #(manifests/parse-json-string % [:synth-lock]))
+                              (result/ok nil))
+                            (result/collect
+                             (map (fn [[lp lraw]]
+                                    (manifests/parse-yaml-file lp lraw))
+                                  ledger-entries))])]
+            (let [existing-ledgers (if (vector? (:ledgers project)) (:ledgers project) [])
+                  merged-ledgers (vec (concat existing-ledgers parsed-ledgers))]
+              (result/ok
+               (-> (dissoc project :raw-files)
+                   (medley/assoc-some :skill parsed-skill
+                                      :sources parsed-src
+                                      :citations parsed-cit
+                                      :watch parsed-watch
+                                      :synth-lock parsed-lock)
+                   (cond-> (seq merged-ledgers) (assoc :ledgers merged-ledgers)))))))))))
+
 (defn- split-ledgers
   [project opts]
   (let [explicit-ablation (cond
@@ -178,10 +247,9 @@
                             (vector? (:ablation-ledgers project)) (:ablation-ledgers project)
                             (some? (:ablation-ledger project)) [(:ablation-ledger project)]
                             :else [])
-        project-ledgers (cond
-                          (vector? (:ledgers project)) (:ledgers project)
-                          (some? (:ledger project)) [(:ledger project)]
-                          :else [])
+        project-ledgers (if (vector? (:ledgers project))
+                          (:ledgers project)
+                          [])
         {inferred-ablation true
          other-ledgers false} (group-by ablation/ablation-ledger? project-ledgers)]
     {:ablation-ledgers (vec (concat explicit-ablation inferred-ablation))
@@ -190,10 +258,10 @@
 (defn- prepare-citena-project-and-opts
   [project manifest other-ledgers opts]
   (let [{:keys [envelope ir]} (when manifest (schema/strip-envelope manifest))
-        base-project (-> project
-                         (dissoc :skill :skill-yaml :ablation-ledger :ablation-ledgers :ledger :ledgers)
+        base-project (-> (select-keys project canonical-citena-project-keys)
                          (cond->
                           (some? ir) (assoc :ir ir)
+                          (and (nil? ir) (some? (:ir project))) (assoc :ir (:ir project))
                           (seq other-ledgers) (assoc :ledgers other-ledgers)))
         raw-store (:source-store opts)
         adapted-store (make-source-store raw-store)
@@ -309,10 +377,11 @@
   ([project]
    (drift project {}))
   ([project opts]
-   (result/let-ok [manifest (parse-skill-manifest project opts)]
-     (let [{:keys [other-ledgers]} (split-ledgers project opts)
+   (result/let-ok [normalized (normalize-raw-files project)
+                   manifest (parse-skill-manifest normalized opts)]
+     (let [{:keys [other-ledgers]} (split-ledgers normalized opts)
            {:keys [citena-project citena-opts]}
-           (prepare-citena-project-and-opts project manifest other-ledgers opts)]
+           (prepare-citena-project-and-opts normalized manifest other-ledgers opts)]
        (citena-api/drift citena-project citena-opts)))))
 
 (defn verify
@@ -330,10 +399,11 @@
   ([project]
    (verify project {}))
   ([project opts]
-   (result/let-ok [manifest (parse-skill-manifest project opts)]
-     (let [{:keys [ablation-ledgers other-ledgers]} (split-ledgers project opts)
+   (result/let-ok [normalized (normalize-raw-files project)
+                   manifest (parse-skill-manifest normalized opts)]
+     (let [{:keys [ablation-ledgers other-ledgers]} (split-ledgers normalized opts)
            {:keys [envelope ir citena-project citena-opts]}
-           (prepare-citena-project-and-opts project manifest other-ledgers opts)]
+           (prepare-citena-project-and-opts normalized manifest other-ledgers opts)]
        (result/let-ok [linter-report (check-linter-rules manifest ir opts)
                        citena-report (citena-api/verify citena-project citena-opts)
                        ablation-report (ablation/verify-ablation ablation-ledgers opts)]
@@ -395,8 +465,7 @@
 (defn- enrich-pair
   [pair node profile-defs default-fidelity default-skill-projection]
   (let [citation (nth (:citations node) (:citation_index pair) nil)
-        source-excerpt (or (:quote citation)
-                           (:pinned_text citation)
+        source-excerpt (or (:pinned_text citation)
                            (get-in pair [:span :exact]))
         linter-info (when (= :linter_rule (:kind node))
                       (medley/assoc-some
@@ -437,13 +506,14 @@
   ([project]
    (pairs project {}))
   ([project opts]
-   (result/let-ok [manifest (parse-skill-manifest project opts)
+   (result/let-ok [normalized (normalize-raw-files project)
+                   manifest (parse-skill-manifest normalized opts)
                    cfg (if-let [c (:config opts)]
                          (result/ok c)
                          (defaults/resolve-config (:defaults opts)))]
-     (let [{:keys [other-ledgers]} (split-ledgers project opts)
+     (let [{:keys [other-ledgers]} (split-ledgers normalized opts)
            {:keys [envelope ir citena-project citena-opts]}
-           (prepare-citena-project-and-opts project manifest other-ledgers opts)
+           (prepare-citena-project-and-opts normalized manifest other-ledgers opts)
            show-private (true? (:show-private opts))
            node-idx (index-nodes-by-id (or manifest ir))
            profile-defs (:profile_defs envelope)

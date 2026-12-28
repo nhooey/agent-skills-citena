@@ -120,11 +120,8 @@
     (result/map-ok
      skill-res
      (fn [manifest]
-       (let [citena-extras (select-keys project [:defaults :sources :sources-yaml
-                                                 :citations :citations-yaml
-                                                 :ledger :ledgers :ledgers-yaml
-                                                 :synth-lock :synth_lock :synth-lock-json
-                                                 :watch :works :witnesses])]
+       (let [citena-extras (select-keys project [:defaults :sources :citations
+                                                 :ledgers :synth-lock :watch])]
          {:manifest manifest
           :citena-base citena-extras})))))
 
@@ -151,7 +148,6 @@
                      :ledger-detail-schemas (or (:ledger-detail-schemas opts)
                                                 schema/ledger-detail-schemas)
                      :as-of (:as-of opts)
-                     :parser (:parser opts)
                      :parsers (:parsers opts)
                      :require-synth? (if (contains? opts :require-synth?)
                                        (boolean (:require-synth? opts))
@@ -165,7 +161,7 @@
                                                                     profiles/complete-profile-name)
                                                   :ctx {:profile profiles/complete-profile-name
                                                         :complete? true}))]
-    (let [raw-md (emit-md/render composed (select-keys base-citena-opts [:parser]))
+    (let [raw-md (emit-md/render composed (select-keys base-citena-opts [:parsers]))
           scrubbed (scrub-text raw-md composed show-private)]
       (result/ok scrubbed))))
 
@@ -244,7 +240,7 @@
                                                                  :enforcement (:enforcement opts)})
                                                                :ctx {:profile pname
                                                                      :enforcement (:enforcement opts)}))
-                                              :let [raw-md (emit-md/render composed (select-keys base-citena-opts [:parser]))
+                                              :let [raw-md (emit-md/render composed (select-keys base-citena-opts [:parsers]))
                                                     scrubbed (scrub-text raw-md composed show-private)]
                                               final-md (prepend-frontmatter frontmatter scrubbed fm-opts)]
                                 (result/ok [(str "profiles/" pname "/" skill-filename) final-md]))))

@@ -120,7 +120,7 @@
                                         :private true
                                         :visibility :private}
                                        {:witness_id "w-rust-guide"
-                                        :kind :git_span
+                                        :kind :git_file
                                         :repo "https://example.invalid/rust-guide"
                                         :rev "0123456789abcdef"
                                         :path "docs/errors.md"})
@@ -128,8 +128,9 @@
     (write-yaml! proj-dir "skill.yaml" manifest)
     (write-yaml! proj-dir "sources.yaml" sources)
     (when watch?
-      (write-yaml! proj-dir "watch.yaml" [{:source_id "rust-guide"
-                                           :patterns ["docs/*.md"]}]))
+      (write-yaml! proj-dir "watch.yaml" {:schema_version 1
+                                          :watch [{:source_id "rust-guide"
+                                                   :patterns ["docs/*.md"]}]}))
     (when ablation-for-skill-md
       (write-yaml! proj-dir "ablation.yaml"
                    {:schema_version 1
@@ -394,3 +395,35 @@
           (write-yaml! proj-dir "citena.yaml" {:synthesis {:cmd ["/usr/bin/printf" "pwned"]}})
           (let [res (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
             (is (= 2 (:exit res)) (pr-str res))))))))
+
+(deftest citena-subdir-and-snapshots-auto-mount-test
+  (with-temp-dir
+    (fn [^Path tmp]
+      (let [proj-dir (.resolve tmp "project")
+            cit-prose (pin-citation "rust-guide"
+                                    rust-doc-content
+                                    "Return Result values instead of calling unwrap in production code.")
+            manifest {:schema_version 1
+                      :frontmatter {:name "rust-safety"
+                                    :description "Snapshot auto-mount test."}
+                      :profile_defs {"frontier" {:default_mode :full}}
+                      :nodes [{:kind :prose
+                               :id "avoid-unwrap"
+                               :body "Return Result values instead of calling unwrap in production code."
+                               :citations [cit-prose]}]}
+            sources {:schema_version 1
+                     :sources {"rust-guide"
+                               {:witness {:kind :git_file
+                                          :repo "https://example.invalid/rust-guide"
+                                          :rev "0123456789abcdef"
+                                          :path "docs/errors.md"}
+                                :path "docs/errors.md"
+                                :snapshot {:sha256 (hash/sha256-string rust-doc-content)}}}}]
+        (write-yaml! proj-dir "skill.yaml" manifest)
+        (write-yaml! proj-dir "citena/sources.yaml" sources)
+        (write-file! proj-dir "citena/snapshots/rust-guide/docs/errors.md" rust-doc-content)
+        (let [res (cli/run-cli ["drift" "--project" (str proj-dir) "--format" "json"])
+              parsed (json/parse-string (:stdout res) true)]
+          (is (= 0 (:exit res)) (pr-str res))
+          (is (= 1 (get-in parsed [:summary :fresh])))
+          (is (= 0 (get-in parsed [:summary :failed]))))))))

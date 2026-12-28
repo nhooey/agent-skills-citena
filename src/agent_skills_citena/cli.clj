@@ -23,6 +23,7 @@
    [cheshire.core :as json]
    [citena.hash :as hash]
    [citena.result :as result]
+   [citena.schema :as citena-schema]
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
@@ -304,46 +305,74 @@
            :else
            (result/ok raw)))))))
 
+(defn- resolve-citena-dir
+  [project-dir]
+  (let [citena-sub (bfs/path (str project-dir) "citena")]
+    (if (fs/dir-has-manifests? citena-sub)
+      (str citena-sub)
+      (str project-dir))))
+
+(defn- discover-project-ledgers
+  [project-dir citena-dir]
+  (let [in-citena (discover-existing-files citena-dir default-ledger-candidates)
+        in-root (when (not= citena-dir project-dir)
+                  (discover-existing-files project-dir default-ledger-candidates))]
+    (vec (distinct (concat in-citena in-root)))))
+
 (defn- load-skill-project-and-sources
   [opts need-inventory?]
   (result/let-ok [{:keys [project-dir skill-path]} (resolve-skill-target (:project opts))
                   skill-entry (read-skill-manifest-file skill-path)
-                  :let [explicit-ledgers (:ledger opts)
+                  :let [citena-dir (resolve-citena-dir project-dir)
+                        explicit-ledgers (:ledger opts)
                         discovered-ledgers (if (seq explicit-ledgers)
                                              explicit-ledgers
-                                             (discover-existing-files project-dir default-ledger-candidates))
+                                             (discover-project-ledgers project-dir citena-dir))
                         file-opts {:config (:config opts)
                                    :sources (:sources opts)
                                    :citations (:citations opts)
                                    :ledgers (when (seq discovered-ledgers) discovered-ledgers)
                                    :lock (:lock opts)
                                    :watch (:watch opts)}]
-                  raw-dir (fs/read-project-dir project-dir file-opts)
+                  raw-dir (fs/read-project-dir citena-dir file-opts)
+                  normalized-dir (verify-mod/normalize-raw-files raw-dir)
                   enforcement (load-enforcement-file (:enforcement opts))
                   :let [include-inventory? (and need-inventory?
-                                                (or (some? (:watch-yaml raw-dir))
-                                                    (boolean (seq (:watch raw-dir)))))]
-                  {:keys [source-store inventory]}
+                                                (some? (:watch normalized-dir)))
+                        decoded-sources (when-let [s (:sources normalized-dir)]
+                                          (let [d (citena-schema/decode :citena/SourcesCatalog s)]
+                                            (when (map? d) (:sources d))))
+                        snaps-dir (or (get-in normalized-dir [:defaults :project :snapshots_dir])
+                                      (get-in normalized-dir [:defaults "project" "snapshots_dir"])
+                                      "snapshots")]
+                  explicit-res
                   (if (seq (:source opts))
                     (sources/open-source-store (:source opts)
                                                {:allowed-store-roots (:allow-store-root opts)
                                                 :include-inventory? include-inventory?})
-                    (result/ok {:source-store nil :inventory {}}))]
-    (result/ok {:raw-project (-> raw-dir
-                                 (dissoc :document-yaml :ir)
+                    (result/ok {:source-store nil :inventory {}}))
+                  snap-res
+                  (sources/open-snapshot-store citena-dir
+                                               {:sources-map decoded-sources
+                                                :snapshots-dir snaps-dir
+                                                :allowed-store-roots (:allow-store-root opts)
+                                                :include-inventory? include-inventory?})]
+    (result/ok {:raw-project (-> normalized-dir
+                                 (dissoc :document :ir)
                                  (merge skill-entry)
                                  (assoc :skill-path skill-path))
                 :enforcement enforcement
-                :source-store source-store
-                :source-inventory inventory})))
+                :source-store (sources/compose-source-stores (:source-store explicit-res)
+                                                             (:source-store snap-res))
+                :source-inventory (merge (:inventory snap-res) (:inventory explicit-res))})))
 
 (defn- format-drift-summary-line
   [s]
   (str "drift: total=" (:total s 0)
        " fresh=" (:fresh s 0)
-       " ambient-update=" (:ambient-update s 0)
-       " context-drift=" (:context-drift s 0)
-       " quote-drift=" (:quote-drift s 0)
+       " ambient_update=" (:ambient_update s 0)
+       " context_drift=" (:context_drift s 0)
+       " quote_drift=" (:quote_drift s 0)
        " unanchored=" (:unanchored s 0)
        " watch-gaps=" (:watch_gaps s 0)
        "\n"))
@@ -681,7 +710,7 @@
             :enforcement {:ref "<file>" :desc "Optional effective-enforcement.json/yaml override"}
             :as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger expiration checks"}
             :target-release {:ref "<ver>" :desc "Target release version for release_range checks"}
-            :strict {:coerce :boolean :desc "Escalate context-drift, watch gaps, and warnings to exit 1"}
+            :strict {:coerce :boolean :desc "Escalate context_drift, watch gaps, and warnings to exit 1"}
             :strict-ablation {:coerce :boolean :desc "Escalate ablation warnings to exit 1 (ablation_policy: strict)"}
             :ablation-policy {:ref "<warn|strict|off>" :desc "Override ablation_policy"}
             :no-drift {:coerce :boolean :desc "Skip citation drift checks against source trees"}
@@ -713,7 +742,7 @@
     ["drift"]
     "Inspect 4-state citation drift and watch gaps offline"
     (merge project-base-spec
-           {:strict {:coerce :boolean :desc "Escalate context-drift and watch gaps to exit 1"}})
+           {:strict {:coerce :boolean :desc "Escalate context_drift and watch gaps to exit 1"}})
     handle-drift)
    (command-entry
     ["recover"]

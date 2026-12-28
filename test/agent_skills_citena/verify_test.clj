@@ -44,7 +44,7 @@
                           :private true
                           :visibility :private}
                          {:witness_id "w-rust-guide"
-                          :kind :git_span
+                          :kind :git_file
                           :repo "https://example.invalid/rust-guide"
                           :rev "0123456789abcdef"
                           :path "docs/errors.md"})
@@ -119,24 +119,23 @@
                         :body "Tracked by ablation ledger."}]}]})
 
 (deftest make-source-store-offline-adaptation-test
-  (testing "resolves in-memory maps with normalized relative paths"
+  (testing "resolves in-memory maps with normalized relative paths via 1-arg request map"
     (let [store (verify/make-source-store
                  {"src-a" {"docs/errors.md" rust-doc-content}
                   "src-raw" "direct snapshot"})]
-      (is (= rust-doc-content (store "src-a" "docs/errors.md" nil)))
-      (is (= rust-doc-content (store "src-a" "./docs/errors.md" nil)))
-      (is (= rust-doc-content (store "src-a" "/docs/errors.md" nil)))
-      (is (nil? (store "src-a" "docs/missing.md" nil)))
-      (is (= "direct snapshot" (store "src-raw" nil nil)))))
+      (is (= rust-doc-content (store {:source-id "src-a" :path "docs/errors.md" :overlay nil})))
+      (is (= rust-doc-content (store {:source-id "src-a" :path "./docs/errors.md" :overlay nil})))
+      (is (= rust-doc-content (store {:source-id "src-a" :path "/docs/errors.md" :overlay nil})))
+      (is (nil? (store {:source-id "src-a" :path "docs/missing.md" :overlay nil})))
+      (is (= "direct snapshot" (store {:source-id "src-raw" :path nil :overlay nil})))))
 
-  (testing "adapts 1-arg, 2-arg, and 3-arg functions"
-    (let [store (verify/make-source-store
-                 {"f1" (fn [rel] (str "1:" rel))
-                  "f2" (fn [rel _ov] (str "2:" rel))
-                  "f3" (fn [sid rel _ov] (str "3:" sid ":" rel))})]
-      (is (= "1:a.md" (store "f1" "a.md" {})))
-      (is (= "2:b.md" (store "f2" "b.md" {})))
-      (is (= "3:f3:c.md" (store "f3" "c.md" {})))))
+  (testing "adapts 1-arg request-map functions in per-source maps and directly"
+    (let [map-store (verify/make-source-store
+                     {"f1" (fn [{:keys [source-id path]}] (str "1:" source-id ":" path))})
+          direct-fn (fn [{:keys [source-id path]}] (str "direct:" source-id ":" path))
+          direct-store (verify/make-source-store direct-fn)]
+      (is (= "1:f1:a.md" (map-store {:source-id "f1" :path "a.md" :overlay {}})))
+      (is (= "direct:f2:b.md" (direct-store {:source-id "f2" :path "b.md" :overlay {}})))))
 
   (testing "reads local Path roots offline with path-traversal containment"
     (let [no-attrs (into-array java.nio.file.attribute.FileAttribute [])
@@ -148,8 +147,9 @@
           _ (Files/writeString file-path "local offline doc" no-opts)
           store (verify/make-source-store {"local-tree" tmp-dir})]
       (try
-        (is (= "local offline doc" (String. ^bytes (store "local-tree" "docs/guide.md" nil) "UTF-8")))
-        (is (nil? (store "local-tree" "../outside.txt" nil)))
+        (is (= "local offline doc"
+               (String. ^bytes (store {:source-id "local-tree" :path "docs/guide.md" :overlay nil}) "UTF-8")))
+        (is (nil? (store {:source-id "local-tree" :path "../outside.txt" :overlay nil})))
         (finally
           (Files/deleteIfExists file-path)
           (Files/deleteIfExists sub-dir)
@@ -226,9 +226,10 @@
                                  "Enable clippy::unwrap_used as deny in workspace lints.")
         project {:skill (sample-skill-manifest cit-prose cit-linter)
                  :sources (sample-sources)
-                 :watch [{:source_id "rust-guide"
-                          :patterns ["docs/*.md"]
-                          :pinned_paths ["docs/errors.md"]}]}
+                 :watch {:schema_version 1
+                         :watch [{:source_id "rust-guide"
+                                  :patterns ["docs/*.md"]
+                                  :pinned_paths ["docs/errors.md"]}]}}
         source-store {"rust-guide" {"docs/errors.md" rust-doc-content
                                     "docs/new-guide.md" extra-untracked-doc}}]
 

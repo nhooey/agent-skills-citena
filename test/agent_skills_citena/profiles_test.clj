@@ -34,7 +34,7 @@
        :citations [{:id "doc-1"
                     :source_id "style-guide"
                     :mode :transclude
-                    :quote "errors as values"}]}
+                    :pinned_text "errors as values"}]}
       {:kind :prose
        :id "basic-syntax"
        :body "Keep parentheses balanced in every expression."
