@@ -69,7 +69,7 @@ let
         }
 
         mkdir -p "$out/meta/${name}"
-        for meta_file in rationale.md provenance.json handbook.md; do
+        for meta_file in rationale.md provenance.yaml handbook.md; do
           if [ -f "$work/raw/$meta_file" ]; then
             cp "$work/raw/$meta_file" "$out/meta/${name}/$meta_file"
           fi

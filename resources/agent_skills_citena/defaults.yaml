@@ -6,7 +6,7 @@ ablation:
   policy: warn
 emit:
   handbook_filename: handbook.md
-  provenance_filename: provenance.json
+  provenance_filename: provenance.yaml
   rationale_filename: rationale.md
   schemas_dir: schemas
   skill_filename: SKILL.md
