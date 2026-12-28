@@ -1,0 +1,18 @@
+schema_version: 1
+skill_name: rust-safety
+fragments:
+  - id: clippy-unwrap-used
+    target: clippy
+    rule: clippy::unwrap_used
+    cost_class: fast
+    scope: project
+    autofixable: false
+    tags:
+      - rust
+      - panics
+    skill_projection: omit
+    fragment:
+      lint_levels:
+        unwrap_used: deny
+    traces_to:
+      - safety-policy-01

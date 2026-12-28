@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - clojure-and-nix-bootstrap
   - skill-schemas-and-json-schema-export

@@ -1,0 +1,7 @@
+schema_version: 1
+source: norma
+rules:
+  - target: clippy
+    rule: clippy::unwrap_used
+    enforced: "yes"
+    severity: critical

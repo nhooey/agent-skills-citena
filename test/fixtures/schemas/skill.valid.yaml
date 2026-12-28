@@ -1,0 +1,59 @@
+schema_version: 1
+frontmatter:
+  name: rust-safety
+  description: Enforce safe Rust error handling and clippy lints.
+  tags:
+    - rust
+    - safety
+  applies_to:
+    - "**/*.rs"
+profile_defs:
+  frontier:
+    description: Frontier model profile
+    default_mode: full
+  small:
+    description: Small model profile
+    default_mode: cue
+  legacy:
+    description: Legacy model profile
+    default_mode: full
+hook_triggers:
+  - clippy
+  - ruff
+nodes:
+  - kind: section
+    id: error-handling
+    title: Error Handling
+    children:
+      - kind: prose
+        id: avoid-unwrap
+        body: Return Result values instead of calling unwrap in production code.
+        cue: Prefer Result propagation over unwrap().
+        profile_modes:
+          frontier: cue
+          small: full
+          legacy: full
+      - kind: prose
+        id: basic-borrow-checker
+        body: Satisfy the borrow checker before cloning values.
+        model_absorbed: true
+      - kind: linter_rule
+        id: clippy-unwrap-used
+        target: clippy
+        rule: clippy::unwrap_used
+        cost_class: fast
+        scope: project
+        autofixable: false
+        skill_projection: agent_reason
+        reasons:
+          - audience: agent
+            text: Avoid panicking on None or Err in library code.
+          - audience: maintainer
+            text: Enforced by workspace clippy lint configuration.
+        fragment:
+          lint_levels:
+            unwrap_used: deny
+          config:
+            cognitive-complexity-threshold: 25
+        traces_to:
+          - rust-guidelines-2026

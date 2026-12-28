@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work="${TMPDIR}/work"
+cp -rL "${src}" "${work}"
+chmod -R u+w "${work}"
+
+export HOME="${TMPDIR}/home"
+mkdir -p "${HOME}/.m2" "${HOME}/.gitlibs" "${HOME}/.clojure"
+cp -rL "${depsCache}/.m2/repository" "${HOME}/.m2/repository"
+chmod -R u+w "${HOME}/.m2/repository"
+ln -s "${depsCache}/.gitlibs/libs" "${HOME}/.gitlibs/libs"
+ln -s "${depsCache}/.gitlibs/_repos" "${HOME}/.gitlibs/_repos"
+ln -s "${depsCache}/.clojure/deps.edn" "${HOME}/.clojure/deps.edn"
+ln -s "${depsCache}/.clojure/tools" "${HOME}/.clojure/tools"
+
+export CLJ_CONFIG="${HOME}/.clojure"
+export CLJ_CACHE="${TMPDIR}/cp_cache"
+export GITLIBS="${HOME}/.gitlibs"
+export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
+
+expected_schemas=(
+  ablation-details.schema.json
+  check-fragments.schema.json
+  effective-enforcement.schema.json
+  linter-rule.schema.json
+  skill.schema.json
+)
+
+for filename in "${expected_schemas[@]}"; do
+  if [ ! -f "${schemasPackage}/${filename}" ]; then
+    printf 'Missing expected schema in packages.schemas: %s\n' "${filename}" >&2
+    exit 1
+  fi
+done
+
+exported="${TMPDIR}/exported"
+cd "${work}"
+clojure -M -m agent-skills-citena.schema export "${exported}"
+diff -ru "${exported}" "${schemasPackage}"
+
+# Verify Draft 2020-12 dialect, #/$defs/ (no legacy definitions), zero remote $id/$ref, and zero /nix/store paths.
+for schema_file in "${schemasPackage}"/*.schema.json; do
+  if ! jq -e '."$schema" == "https://json-schema.org/draft/2020-12/schema" and (has("definitions") | not)' \
+    "${schema_file}" >/dev/null; then
+    printf 'Invalid Draft 2020-12 header or legacy definitions in %s\n' "${schema_file}" >&2
+    exit 1
+  fi
+  if jq -e '[recurse | objects | select(has("$ref")) | ."$ref" | strings | startswith("#/definitions/")] | any' \
+    "${schema_file}" >/dev/null; then
+    printf 'Found legacy #/definitions/ $ref in %s\n' "${schema_file}" >&2
+    exit 1
+  fi
+  if jq -e '[recurse | strings | select(contains("/nix/store"))] | any' \
+    "${schema_file}" >/dev/null; then
+    printf 'Found forbidden /nix/store path in %s\n' "${schema_file}" >&2
+    exit 1
+  fi
+done
+
+if jq -es '[recurse | objects | (if has("$id") then ."$id" else empty end), (if has("$ref") then ."$ref" else empty end) | strings | test("^https?://")] | any' \
+  "${schemasPackage}"/*.schema.json >/dev/null; then
+  printf 'Found forbidden remote $id or $ref URL in exported JSON Schemas\n' >&2
+  exit 1
+fi
+
+check-jsonschema --check-metaschema "${schemasPackage}"/*.schema.json
+
+fixtures_dir="${work}/test/fixtures/schemas"
+for schema_file in "${schemasPackage}"/*.schema.json; do
+  schema_name="$(basename "${schema_file}" .schema.json)"
+  valid_file="${fixtures_dir}/${schema_name}.valid.yaml"
+  invalid_file="${fixtures_dir}/${schema_name}.invalid.yaml"
+
+  if [ ! -f "${valid_file}" ]; then
+    printf 'Missing valid YAML fixture: %s\n' "${valid_file}" >&2
+    exit 1
+  fi
+  check-jsonschema --schemafile "${schema_file}" "${valid_file}"
+
+  if [ ! -f "${invalid_file}" ]; then
+    printf 'Missing invalid YAML fixture: %s\n' "${invalid_file}" >&2
+    exit 1
+  fi
+  if check-jsonschema --schemafile "${schema_file}" "${invalid_file}" >/dev/null 2>&1; then
+    printf 'Expected invalid fixture to fail validation: %s\n' "${invalid_file}" >&2
+    exit 1
+  fi
+done
+
+touch "${out}"
