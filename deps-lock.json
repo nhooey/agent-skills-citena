@@ -4,9 +4,9 @@
     {
       "lib": "io.github.nhooey/citena",
       "url": "ssh://git@github.com/nhooey/citena.git",
-      "rev": "313106bfde440f95c16b914f7e36e9bdee4c18bf",
+      "rev": "d2338a7a8a8a4b3d4de17da1535b34ef83f3ed89",
       "git-dir": "ssh/github.com/nhooey/citena",
-      "hash": "sha256-uEizCmveIItzp5xZc7NiQdQ+8YN6AjrRWY3XxkJyGMM=",
+      "hash": "sha256-CpefhhLi2J4ae0keawFDNjhwAIL4Xn8b3VM7/a+MtAs=",
       "fetch": "builtins.fetchTree"
     }
   ],

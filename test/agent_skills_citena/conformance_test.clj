@@ -97,7 +97,7 @@
             (throw (ex-info (str "Failed opening fixture sources " (.getPath dir))
                             {:errors (:errors store-res)})))
         raw-project (-> (:value proj-res)
-                        (dissoc :document-yaml :ir)
+                        (dissoc :document :ir)
                         (assoc :skill-yaml skill-yaml))]
     {:raw-project raw-project
      :enforcement (load-enforcement dir case-spec)
@@ -242,8 +242,8 @@
           (when (result/ok? verify-res)
             (let [v (:value verify-res)]
               (is (= (:expected_exit case-spec) (:exit_code v)) (str label " verify exit_code"))
-              (is (= (:expected_quote_drift case-spec) (get-in v [:drift :summary :quote-drift]))
-                  (str label " quote-drift count"))
+              (is (= (:expected_quote_drift case-spec) (get-in v [:drift :summary :quote_drift]))
+                  (str label " quote_drift count"))
               (is (= (:expected_watch_gaps case-spec) (get-in v [:drift :summary :watch_gaps]))
                   (str label " watch_gaps count"))
               (is (= (:expected_ablation_warn_count case-spec) (count (get-in v [:ablation :warnings])))
@@ -415,9 +415,9 @@
                               "--strict-ablation" "--no-drift"
                               "--as-of" (:as_of case-spec) "--format" "json"])]
         (assert-eq! (str label " CLI verify exit") (:expected_exit case-spec) (:exit v-res))
-        (assert-eq! (str label " CLI quote-drift")
+        (assert-eq! (str label " CLI quote_drift")
                     (:expected_quote_drift case-spec)
-                    (get-in v-json [:drift :summary :quote-drift]))
+                    (get-in v-json [:drift :summary :quote_drift]))
         (assert-eq! (str label " CLI watch_gaps")
                     (:expected_watch_gaps case-spec)
                     (get-in v-json [:drift :summary :watch_gaps]))

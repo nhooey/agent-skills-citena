@@ -2,11 +2,12 @@ schema_version: 1
 sources:
   docs-web:
     path: docs/guide.html
+    snapshot:
+      sha256: sha256:5676c342cf4952f4dda8014faba030a7c48ccfb5f01721ebc26e9e59f6303163
     witness:
       witness_id: w-docs-web
       kind: web_doc
       url: https://example.invalid/docs/guide
-      snapshot_sha256: sha256:5676c342cf4952f4dda8014faba030a7c48ccfb5f01721ebc26e9e59f6303163
       retrieved_at: "2026-04-01T12:00:00Z"
     container:
       kind: html_element
@@ -31,7 +32,7 @@ sources:
     path: docs/flakes.md
     witness:
       witness_id: w-flake-docs
-      kind: git_span
+      kind: git_file
       repo: https://example.invalid/org/flakes.git
       rev: 0123456789abcdef
       path: docs/flakes.md

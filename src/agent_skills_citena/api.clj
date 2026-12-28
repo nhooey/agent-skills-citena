@@ -27,10 +27,8 @@
    :id :title :description :tags :citations :extensions :nodes])
 
 (def ^:private citena-project-keys
-  [:defaults :sources :sources-yaml :citations :citations-yaml
-   :ledger :ledgers :ledgers-yaml :ablation-ledger :ablation-ledgers
-   :synth-lock :synth_lock :synth-lock-json :watch :watch-yaml
-   :works :witnesses])
+  [:defaults :raw-files :sources :citations :ledgers
+   :ablation-ledger :ablation-ledgers :synth-lock :watch])
 
 (defn- extra-schema-opts
   [opts]
@@ -43,24 +41,6 @@
                 {}
                 (:extra-linter-targets opts))}
     {}))
-
-(defn- parse-yaml-ledgers
-  [project]
-  (let [raw-yaml (:ledgers-yaml project)]
-    (if (empty? raw-yaml)
-      (result/ok project)
-      (result/map-ok
-       (result/collect
-        (map-indexed
-         (fn [idx y]
-           (result/map-error-path
-            (yaml/parse-string y {:key-fn keyword})
-            [:ledgers-yaml idx]))
-         raw-yaml))
-       (fn [parsed]
-         (-> project
-             (dissoc :ledgers-yaml)
-             (update :ledgers #(vec (concat (or % []) parsed)))))))))
 
 (defn- unwrap-project
   [project]
@@ -116,10 +96,9 @@
                             (vector? (:ablation-ledgers project)) (:ablation-ledgers project)
                             (some? (:ablation-ledger project)) [(:ablation-ledger project)]
                             :else [])
-        project-ledgers (cond
-                          (vector? (:ledgers project)) (:ledgers project)
-                          (some? (:ledger project)) [(:ledger project)]
-                          :else [])
+        project-ledgers (if (vector? (:ledgers project))
+                          (:ledgers project)
+                          [])
         {inferred-ablation true
          other-ledgers false} (group-by ablation/ablation-ledger? project-ledgers)]
     {:ablation-ledgers (vec (concat explicit-ablation inferred-ablation))
@@ -156,8 +135,7 @@
 
 (defn- build-citena-project
   [project ir other-ledgers]
-  (-> (select-keys project citena-project-keys)
-      (dissoc :ablation-ledger :ablation-ledgers :ledger :ledgers :ledgers-yaml)
+  (-> (select-keys project [:defaults :sources :citations :synth-lock :watch])
       (assoc :ir ir)
       (cond-> (seq other-ledgers) (assoc :ledgers other-ledgers))))
 
@@ -176,7 +154,7 @@
    (let [raw (unwrap-project project)]
      (if-not (map? raw)
        (result/err :api/invalid-project "Skill project must be a map")
-       (result/let-ok [normalized (parse-yaml-ledgers raw)
+       (result/let-ok [normalized (verify-mod/normalize-raw-files raw)
                        manifest (parse-skill-manifest normalized opts)
                        skill-cfg (defaults/resolve-config (or (:skill-defaults opts)
                                                               (:skill-defaults normalized)))
@@ -245,7 +223,7 @@
    (let [raw (unwrap-project project)]
      (if-not (map? raw)
        (result/err :api/invalid-project "Skill project must be a map")
-       (result/let-ok [normalized (parse-yaml-ledgers raw)]
+       (result/let-ok [normalized (verify-mod/normalize-raw-files raw)]
          (let [s-opts (extra-schema-opts opts)
                eff-opts (-> opts
                             (merge s-opts)
@@ -267,7 +245,7 @@
    (let [raw (unwrap-project project)]
      (if-not (map? raw)
        (result/err :api/invalid-project "Skill project must be a map")
-       (result/let-ok [normalized (parse-yaml-ledgers raw)]
+       (result/let-ok [normalized (verify-mod/normalize-raw-files raw)]
          (let [s-opts (extra-schema-opts opts)
                eff-opts (-> opts
                             (merge s-opts)
@@ -363,7 +341,7 @@
    (let [raw (unwrap-project project)]
      (if-not (map? raw)
        (result/err :api/invalid-project "Skill project must be a map")
-       (result/let-ok [normalized (parse-yaml-ledgers raw)
+       (result/let-ok [normalized (verify-mod/normalize-raw-files raw)
                        :let [emit-opts (cond-> opts
                                          (some? (:source-store opts))
                                          (assoc :source-store
@@ -465,7 +443,7 @@
    (let [raw (unwrap-project project)]
      (if-not (map? raw)
        (result/err :api/invalid-project "Skill project must be a map")
-       (result/let-ok [normalized (parse-yaml-ledgers raw)]
+       (result/let-ok [normalized (verify-mod/normalize-raw-files raw)]
          (let [s-opts (extra-schema-opts opts)
                eff-opts (-> opts
                             (merge s-opts)

@@ -1,7 +1,9 @@
-- source_id: flake-docs
-  patterns:
-    - "docs/*.md"
-  pinned_paths:
-    - docs/flakes.md
-  pinned_hashes:
-    docs/flakes.md: sha256:dd05bdf2f8ed802abb6645a182dfbc52db5c2767bb4410aa828dfd3bfe6ef4a8
+schema_version: 1
+watch:
+  - source_id: flake-docs
+    patterns:
+      - "docs/*.md"
+    pinned_paths:
+      - docs/flakes.md
+    pinned_hashes:
+      docs/flakes.md: sha256:dd05bdf2f8ed802abb6645a182dfbc52db5c2767bb4410aa828dfd3bfe6ef4a8
