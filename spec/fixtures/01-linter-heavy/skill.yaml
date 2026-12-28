@@ -1,0 +1,113 @@
+schema_version: 1
+frontmatter:
+  name: hygiene-linter-pilot
+  description: Linter-heavy pilot exercising Ruff, ShellCheck, and clj-kondo fragment compilation and skill_projection modes.
+  tags:
+    - python
+    - shell
+    - clojure
+    - linters
+  applies_to:
+    - "**/*.py"
+    - "**/*.sh"
+    - "**/*.clj"
+profile_defs:
+  frontier:
+    description: Frontier model profile
+    default_mode: full
+  small:
+    description: Small model profile
+    default_mode: full
+  legacy:
+    description: Legacy model profile
+    default_mode: full
+hook_triggers:
+  - ruff
+  - shellcheck
+  - clj-kondo
+id: hygiene-linter-pilot
+title: Hygiene Linter Pilot
+nodes:
+  - kind: section
+    id: sec-lint-only
+    title: Automated Lint Rules
+    children:
+      - kind: linter_rule
+        id: rule-ruff-b006
+        target: ruff
+        rule: B006
+        cost_class: fast
+        scope: file
+        autofixable: false
+        tags:
+          - python
+          - correctness
+        skill_projection: omit
+        reasons:
+          - audience: agent
+            text: Avoid mutable default arguments in Python functions because defaults are evaluated once at definition time.
+          - audience: maintainer
+            text: Enforced mechanically via Ruff B006; omitted from SKILL.md unless enforcement is disabled.
+        fragment:
+          select:
+            - B006
+          options:
+            line-length: 100
+      - kind: linter_rule
+        id: rule-shellcheck-sc2086
+        target: shellcheck
+        rule: SC2086
+        cost_class: fast
+        scope: file
+        autofixable: false
+        tags:
+          - shell
+          - quoting
+        skill_projection: omit
+        reasons:
+          - audience: maintainer
+            text: Enforced via ShellCheck quote-safe-variables check.
+        fragment:
+          enable:
+            - quote-safe-variables
+          severity: warning
+          shell: bash
+  - kind: section
+    id: sec-projected
+    title: Projected Guidance
+    children:
+      - kind: linter_rule
+        id: rule-ruff-f401
+        target: ruff
+        rule: F401
+        cost_class: fast
+        scope: file
+        autofixable: true
+        tags:
+          - python
+          - imports
+        skill_projection: rule_name
+        fragment:
+          select:
+            - F401
+      - kind: linter_rule
+        id: rule-kondo-unused
+        target: clj-kondo
+        rule: unused-binding
+        cost_class: fast
+        scope: project
+        autofixable: false
+        tags:
+          - clojure
+          - readability
+        skill_projection: agent_reason
+        reasons:
+          - audience: agent
+            text: Remove or prefix unused Clojure bindings with an underscore to keep pure transformations readable.
+        fragment:
+          linters:
+            unused-binding:
+              exclude-destructured-as: true
+      - kind: prose
+        id: prose-pure-core
+        body: Keep core logic pure and push side effects to a thin shell boundary.

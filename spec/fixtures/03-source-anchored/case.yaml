@@ -1,0 +1,32 @@
+kind: pilot-source-anchored
+mode: both
+as_of: "2026-05-01T00:00:00Z"
+profile: frontier
+sources_mounts:
+  - source_id: docs-web
+    sources_dir: sources
+  - source_id: flake-docs
+    sources_dir: sources
+expected_exit: 0
+expected_drift_summary:
+  fresh: 2
+  unanchored: 1
+  watch_gaps: 0
+expected_verification_status_counts:
+  verified: 1
+  partial: 1
+  unverified: 1
+  unsupported: 1
+expected_pairs_count: 3
+expected_files:
+  - SKILL.md
+  - handbook.md
+  - linters/check-fragments.json
+  - linters/hook-triggers.json
+  - linters/statix.toml
+  - provenance.json
+  - rationale.md
+skill_contains:
+  - "name: source-anchored-pilot"
+  - "Pin HTML documentation sections"
+  - "Do not pass `--unsupported-flag`"

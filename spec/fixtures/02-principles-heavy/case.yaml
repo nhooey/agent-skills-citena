@@ -1,0 +1,40 @@
+kind: pilot-principles-heavy
+mode: both
+as_of: "2026-05-01T00:00:00Z"
+all_profiles: true
+expected_exit: 0
+expected_files:
+  - handbook.md
+  - profiles/frontier/SKILL.md
+  - profiles/legacy/SKILL.md
+  - profiles/small/SKILL.md
+  - provenance.json
+  - rationale.md
+legacy_contains:
+  - "Separate pure decision logic from effectful I/O boundaries"
+  - "Return structured result envelopes instead of throwing"
+  - "Builds stay deterministic and offline."
+legacy_not_contains:
+  - "Prefer immutable values over mutating shared collections"
+  - "process-wide mutable singleton"
+small_contains:
+  - "Keep decision logic pure; isolate I/O in a thin shell."
+  - "Return structured errors as values rather than throwing."
+frontier_contains:
+  - "Keep decision logic pure; isolate I/O in a thin shell."
+  - "Builds stay deterministic and offline."
+frontier_not_contains:
+  - "Return structured result envelopes"
+  - "Return structured errors as values"
+  - "Prefer immutable values over mutating shared collections"
+handbook_contains:
+  - "Separate pure decision logic from effectful I/O boundaries"
+  - "Return structured result envelopes instead of throwing"
+  - "Prefer immutable values over mutating shared collections"
+handbook_not_contains:
+  - "process-wide mutable singleton"
+rationale_contains:
+  - "## Profile coverage matrix"
+  - "omit (absorbed)"
+  - "rejected"
+  - "Process-wide mutable config singleton"

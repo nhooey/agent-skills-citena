@@ -60,6 +60,8 @@
         };
       };
 
+      flake.lib = import ./nix/lib.nix;
+
       perSystem =
         {
           lib,
@@ -70,11 +72,22 @@
           toolchain = import ./nix/toolchain.nix { inherit pkgs; };
           inherit (toolchain) pinnedClojure pinnedJdk;
           cljPkgs = pkgs.extend clj-nix.overlays.default;
+          skillVersion = lib.strings.trim (builtins.readFile ./resources/agent_skills_citena/VERSION);
 
           depsCache = cljPkgs.mk-deps-cache {
             clojure = pinnedClojure;
             jdk = pinnedJdk;
             lockfile = ./deps-lock.json;
+          };
+
+          projectSrc = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./deps.edn
+              ./deps-lock.json
+              ./resources
+              ./src
+            ];
           };
 
           schemaSrc = lib.fileset.toSource {
@@ -85,9 +98,27 @@
               ./src
             ];
           };
+
+          agent-skills-citena-jvm = clj-nix.lib.mkCljApp {
+            inherit pkgs;
+            modules = [
+              {
+                jdk = pinnedJdk;
+                inherit projectSrc;
+                name = "io.github.nhooey/agent-skills-citena";
+                version = skillVersion;
+                main-ns = "agent-skills-citena.cli";
+                customJdk.enable = false;
+                nativeImage.enable = false;
+              }
+            ];
+          };
         in
         {
           packages = {
+            inherit agent-skills-citena-jvm;
+            agent-skills-citena = agent-skills-citena-jvm;
+            default = agent-skills-citena-jvm;
             schemas = pkgs.runCommand "agent-skills-citena-schemas" {
               inherit depsCache;
               src = schemaSrc;

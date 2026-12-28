@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - skill-frontmatter-and-multi-output-emitter
   - ablation-and-observation-ledger-verification

@@ -1,0 +1,18 @@
+schema_version: 1
+frontmatter:
+  name: drift-and-watch-gap-case
+  description: Edge-case conformance fixture verifying quote-drift, watch-gap detection, and strict ablation expiration gating.
+profile_defs:
+  frontier:
+    default_mode: full
+id: drift-and-watch-gap-case
+title: Drift and Watch Gap Case
+nodes:
+  - kind: prose
+    id: prose-drifted-flag
+    origin: derived
+    verification_status: verified
+    body: Document supported flags from pinned upstream docs.
+    citations:
+      - source_id: flake-docs
+        mode: cite

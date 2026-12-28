@@ -1,0 +1,87 @@
+schema_version: 1
+frontmatter:
+  name: principles-design-pilot
+  description: Principles-heavy pilot exercising bibliographic citations, traces_to chains, rejected alternatives, 3-level fidelity ladder, model_absorbed, complete handbook, and locked synthesis.
+  tags:
+    - architecture
+    - design
+profile_defs:
+  legacy:
+    description: Legacy model profile needing full explanations
+    default_mode: full
+  small:
+    description: Small model profile using concise cues where available
+    default_mode: cue
+  frontier:
+    description: Frontier model profile omitting absorbed basics
+    default_mode: full
+id: principles-design-pilot
+title: Principles Design Pilot
+nodes:
+  - kind: section
+    id: sec-core-principles
+    title: Core Design Principles
+    children:
+      - kind: bibliographic
+        id: bib-functional-core
+        work_id: work-functional-core
+        witness_id: w-arch-book
+        origin: derived
+        verification_status: verified
+        body: Separate pure decision logic from effectful I/O boundaries so core behavior stays deterministic and testable without mocks.
+        cue: Keep decision logic pure; isolate I/O in a thin shell.
+        profile_modes:
+          legacy: full
+          small: cue
+          frontier: cue
+        citations:
+          - source_id: arch-book
+            mode: cite
+            notes: Foundational architectural pattern.
+      - kind: prose
+        id: prose-errors-as-values
+        origin: derived
+        verification_status: verified
+        traces_to:
+          - bib-functional-core
+        body: Return structured result envelopes instead of throwing exceptions across module boundaries so callers handle failure explicitly.
+        cue: Return structured errors as values rather than throwing.
+        profile_modes:
+          legacy: full
+          small: cue
+          frontier: omit
+        citations:
+          - source_id: sibling-skill
+            mode: cite
+            notes: Adapted from sibling skill guidance.
+      - kind: prose
+        id: prose-basic-immutability
+        origin: original
+        model_absorbed: true
+        body: Prefer immutable values over mutating shared collections in place when transforming data.
+      - kind: prose
+        id: prose-rejected-global-state
+        origin: original
+        disposition: rejected
+        body: Store active configuration in a process-wide mutable singleton for convenience.
+        reasons:
+          - audience: maintainer
+            text: Rejected because global mutable state breaks parallel test isolation and deterministic builds.
+        rejected_alternatives:
+          - option: Process-wide mutable config singleton
+            reasons:
+              - audience: maintainer
+                text: Hidden global state couples independent callers and prevents pure testing.
+            witness_ids:
+              - w-arch-book
+  - kind: synthesize
+    id: sum-1
+    title: Deterministic Summary
+    prompt: Summarize deterministic builds in one sentence.
+    model: fixture-model
+    params:
+      temperature: 0
+    children:
+      - id: src-1
+        kind: prose
+        body: Keep every build deterministic and offline.
