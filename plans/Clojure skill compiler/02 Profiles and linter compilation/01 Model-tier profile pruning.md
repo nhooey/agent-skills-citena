@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - skill-schemas-and-json-schema-export
 touches:

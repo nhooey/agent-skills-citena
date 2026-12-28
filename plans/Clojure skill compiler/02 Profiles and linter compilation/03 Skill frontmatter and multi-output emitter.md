@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - model-tier-profile-pruning
   - linter-rule-leaves-and-fragment-projectors
