@@ -171,7 +171,7 @@
   (let [show-private (true? (:show-private opts))
         skill-path (or (:skill-path opts) (:skill_filename emit-cfg) "SKILL.md")
         rationale-path (or (:rationale-path opts) (:rationale_filename emit-cfg) "rationale.md")
-        provenance-path (or (:provenance-path opts) (:provenance_filename emit-cfg) "provenance.json")
+        provenance-path (or (:provenance-path opts) (:provenance_filename emit-cfg) "provenance.yaml")
         handbook-path (or (:handbook-path opts) (:handbook_filename emit-cfg) "handbook.md")
         frontmatter (:frontmatter envelope)
         fm-opts (when (true? (:include-profile-metadata? opts))
@@ -216,7 +216,7 @@
   (let [show-private (true? (:show-private opts))
         skill-filename (or (:skill-path opts) (:skill_filename emit-cfg) "SKILL.md")
         rationale-path (or (:rationale-path opts) (:rationale_filename emit-cfg) "rationale.md")
-        provenance-path (or (:provenance-path opts) (:provenance_filename emit-cfg) "provenance.json")
+        provenance-path (or (:provenance-path opts) (:provenance_filename emit-cfg) "provenance.yaml")
         handbook-path (or (:handbook-path opts) (:handbook_filename emit-cfg) "handbook.md")
         frontmatter (:frontmatter envelope)
         ai-profiles (profiles/ordered-profile-names profile-defs)]
@@ -274,7 +274,7 @@
   - `:profile` — single profile name to emit (e.g. `\"frontier\"`, `\"small\"`,
     `\"legacy\"`, or `\"complete\"`).
   - `:all-profiles` — when true, emits `profiles/<p>/SKILL.md` for every
-    configured AI profile plus shared `provenance.json`, matrix `rationale.md`,
+    configured AI profile plus shared `provenance.yaml`, matrix `rationale.md`,
     `handbook.md`, and `linters/*`.
   - `:enforcement` — optional flat `{rule-id -> effective-mode}` map or
     `:skill/EffectiveEnforcement` document.

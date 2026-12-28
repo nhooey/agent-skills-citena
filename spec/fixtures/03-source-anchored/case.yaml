@@ -24,7 +24,7 @@ expected_files:
   - linters/check-fragments.json
   - linters/hook-triggers.json
   - linters/statix.toml
-  - provenance.json
+  - provenance.yaml
   - rationale.md
 skill_contains:
   - "name: source-anchored-pilot"

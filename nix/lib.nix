@@ -5,6 +5,7 @@ let
     "clippy"
     "clj-kondo"
     "statix"
+    "golangci-lint"
   ];
 
   renderSourceArgs =
@@ -68,7 +69,7 @@ let
         }
 
         mkdir -p "$out/meta/${name}"
-        for meta_file in rationale.md provenance.json handbook.md; do
+        for meta_file in rationale.md provenance.yaml handbook.md; do
           if [ -f "$work/raw/$meta_file" ]; then
             cp "$work/raw/$meta_file" "$out/meta/${name}/$meta_file"
           fi
@@ -216,6 +217,13 @@ let
           runtimeInputs = [ pkgs.statix ];
           text = ''
             exec statix check -c ${lib.escapeShellArg "${cfgDir}/statix.toml"} "$@"
+          '';
+        };
+        golangci-lint = pkgs.writeShellApplication {
+          name = "skill-hook-golangci-lint";
+          runtimeInputs = [ pkgs.golangci-lint ];
+          text = ''
+            exec golangci-lint run --config ${lib.escapeShellArg "${cfgDir}/.golangci.yaml"} "$@"
           '';
         };
       };

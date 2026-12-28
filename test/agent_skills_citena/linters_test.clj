@@ -6,6 +6,7 @@
    [citena.api :as citena]
    [citena.emit.markdown :as emit-md]
    [citena.result :as result]
+   [citena.yaml :as yaml]
    [clojure.edn :as edn]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
@@ -89,14 +90,43 @@
     :autofixable true
     :skill_projection :omit
     :fragment {:disabled ["repeated_keys" "bool_comparison"]
-               :ignore ["result" ".direnv"]}}])
+               :ignore ["result" ".direnv"]}}
+   {:kind :linter_rule
+    :id "go-errcheck"
+    :target :golangci-lint
+    :rule "errcheck"
+    :cost_class :fast
+    :scope :project
+    :autofixable false
+    :skill_projection :omit
+    :fragment {:default :none
+               :enable ["errcheck" "errorlint"]
+               :settings {:errcheck {:check-type-assertions true}}
+               :exclusions_presets [:std-error-handling]
+               :formatters_enable ["gofumpt"]
+               :formatters_settings {:gofumpt {:extra-rules true}}}}
+   {:kind :linter_rule
+    :id "go-bodyclose"
+    :target :golangci-lint
+    :rule "bodyclose"
+    :cost_class :fast
+    :scope :project
+    :autofixable false
+    :skill_projection :omit
+    :fragment {:default :none
+               :enable ["bodyclose"]
+               :disable ["depguard"]
+               :settings {:errcheck {:check-blank true}}
+               :exclusions_presets [:common-false-positives]
+               :formatters_enable ["goimports"]}}])
 
 (deftest phase1-targets-and-toml-validation-test
   (let [res (linters/emit-target-files sample-rules {:skill-name "polyglot-hygiene"})]
     (is (result/ok? res) (pr-str res))
     (let [files (:value res)]
       (testing "emits all Phase 1 pure-data config files plus check-fragments.json"
-        (is (= ["linters/.shellcheckrc"
+        (is (= ["linters/.golangci.yaml"
+                "linters/.shellcheckrc"
                 "linters/check-fragments.json"
                 "linters/clippy-lints.toml"
                 "linters/clippy.flags"
@@ -146,12 +176,29 @@
           (is (= ["bool_comparison" "repeated_keys"] (vec (.toList (.getArray parsed "disabled")))))
           (is (= [".direnv" "result"] (vec (.toList (.getArray parsed "ignore")))))))
 
+      (testing "validates .golangci.yaml v2 round-trip via YAML 1.2 parser"
+        (let [raw-yml (get files "linters/.golangci.yaml")
+              parsed-res (yaml/parse-string raw-yml)]
+          (is (result/ok? parsed-res) (pr-str parsed-res))
+          (let [doc (:value parsed-res)]
+            (is (= "2" (get doc "version")))
+            (is (= "none" (get-in doc ["linters" "default"])))
+            (is (= ["bodyclose" "errcheck" "errorlint"] (get-in doc ["linters" "enable"])))
+            (is (= ["depguard"] (get-in doc ["linters" "disable"])))
+            (is (= ["common-false-positives" "std-error-handling"]
+                   (get-in doc ["linters" "exclusions" "presets"])))
+            (is (= {"check-blank" true "check-type-assertions" true}
+                   (get-in doc ["linters" "settings" "errcheck"])))
+            (is (= ["gofumpt" "goimports"] (get-in doc ["formatters" "enable"])))
+            (is (= {"extra-rules" true}
+                   (get-in doc ["formatters" "settings" "gofumpt"]))))))
+
       (testing "validates neutral check-fragments.json against :skill/CheckFragments"
         (let [raw-json (get files "linters/check-fragments.json")
               decoded (schema/decode :skill/CheckFragments (json/parse-string raw-json))]
           (is (result/ok? (schema/validate :skill/CheckFragments decoded)))
           (is (= "polyglot-hygiene" (:skill_name decoded)))
-          (is (= 6 (count (:fragments decoded)))))))))
+          (is (= 8 (count (:fragments decoded)))))))))
 
 (deftest conflict-detection-test
   (testing "fails fast on ruff select vs ignore conflict"
@@ -188,7 +235,37 @@
                 {:kind :linter_rule :id "s2" :target :shellcheck :rule "SC2086-off"
                  :fragment {:disable ["SC2086"]}}])]
       (is (result/err? res))
-      (is (= :linters/conflict (-> res :errors first :code))))))
+      (is (= :linters/conflict (-> res :errors first :code)))))
+
+  (testing "fails fast on golangci-lint enable vs disable, default, and settings conflicts"
+    (let [overlap-res (linters/emit-target-files
+                       [{:kind :linter_rule :id "g1" :target :golangci-lint :rule "errcheck"
+                         :fragment {:enable ["errcheck"]}}
+                        {:kind :linter_rule :id "g2" :target :golangci-lint :rule "errcheck-off"
+                         :fragment {:disable ["errcheck"]}}])
+          default-res (linters/emit-target-files
+                       [{:kind :linter_rule :id "g3" :target :golangci-lint :rule "errcheck"
+                         :fragment {:default :none :enable ["errcheck"]}}
+                        {:kind :linter_rule :id "g4" :target :golangci-lint :rule "govet"
+                         :fragment {:default :standard :enable ["govet"]}}])
+          setting-res (linters/emit-target-files
+                       [{:kind :linter_rule :id "g5" :target :golangci-lint :rule "errcheck"
+                         :fragment {:settings {:errcheck {:check-blank true}}}}
+                        {:kind :linter_rule :id "g6" :target :golangci-lint :rule "errcheck-2"
+                         :fragment {:settings {:errcheck {:check-blank false}}}}])
+          fmt-res (linters/emit-target-files
+                   [{:kind :linter_rule :id "g7" :target :golangci-lint :rule "gofumpt-1"
+                     :fragment {:formatters_settings {:gofumpt {:extra-rules true}}}}
+                    {:kind :linter_rule :id "g8" :target :golangci-lint :rule "gofumpt-2"
+                     :fragment {:formatters_settings {:gofumpt {:extra-rules false}}}}])]
+      (is (result/err? overlap-res))
+      (is (= :linters/conflict (-> overlap-res :errors first :code)))
+      (is (result/err? default-res))
+      (is (= :linters/conflict (-> default-res :errors first :code)))
+      (is (result/err? setting-res))
+      (is (= :linters/conflict (-> setting-res :errors first :code)))
+      (is (result/err? fmt-res))
+      (is (= :linters/conflict (-> fmt-res :errors first :code))))))
 
 (deftest skill-projection-modes-and-empty-heading-collapse-test
   (let [ir {:schema_version 1

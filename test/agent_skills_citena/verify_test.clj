@@ -241,7 +241,7 @@
         (is (result/ok? res) (pr-str res))
         (let [val (:value res)]
           (is (false? (:passed? val)))
-          (is (some #{:watch-gaps} (:failures val)))
+          (is (some #{:watch_gaps} (:failures val)))
           (is (= 1 (get-in val [:drift :summary :watch_gaps]))))))
 
     (testing "detects conflicting linter_rule fragments and invokes optional :linter-check-fn"

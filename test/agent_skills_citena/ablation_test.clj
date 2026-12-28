@@ -160,7 +160,7 @@
         (is (result/ok? res))
         (is (true? (get-in res [:value :passed?])))
         (is (= :not_checked (get-in res [:value :ledgers 0 :entries 0 :age_status])))
-        (is (false? (get-in res [:value :ledgers 0 :entries 0 :expired?])))))
+        (is (false? (get-in res [:value :ledgers 0 :entries 0 :expired])))))
 
     (testing "explicit :as-of triggers expiration using defaults.yaml max_age_days (90)"
       (let [fresh-res (ablation/verify-ablation [old-ledger]

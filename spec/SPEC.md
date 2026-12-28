@@ -2,7 +2,7 @@
 
 This document defines the language-agnostic skill manifest, linter-fragment compiler, fidelity ladder, ablation ledger, and offline CLI contract for `agent-skills-citena`.
 It layers skill-specific semantics on top of `citena`'s `spec/SPEC.md`.
-All UTF-8 decoding, byte indexing, AST container slicing, RFC 8785 JCS canonical JSON, 4-state plus `unanchored` drift classification, `watch` gap detection, `citena.privacy` redaction, and `synth.lock.json` verification rules are inherited verbatim from `citena`.
+All UTF-8 decoding, byte indexing, AST container slicing, RFC 8785 JCS canonical JSON, 4-state plus `unanchored` drift classification, `watch` gap detection, `citena.privacy` redaction, and `synth.lock.yaml` verification rules are inherited verbatim from `citena`.
 Any compliant implementation must produce byte-for-byte identical outputs across `spec/fixtures/` and conform to the offline Draft 2020-12 JSON Schemas exported by `agent-skills-citena schema export` (published as `packages.<system>.schemas`).
 
 ## Hybrid B skill manifest (`skill.yaml`)
@@ -16,7 +16,7 @@ A skill project declares a Hybrid B manifest in `skill.yaml` (or `skill.yml` / `
 | `schema_version` | Yes | Must equal `1` |
 | `frontmatter` | Yes | Closed map with `name`, `description`, and optional `tags` and `applies_to` |
 | `profile_defs` | Yes | Map from non-empty profile name to `{description?, default_mode?, model_tier?}` |
-| `hook_triggers` | No | Vector of allowlisted linter target names (`ruff`, `shellcheck`, `clippy`, `clj-kondo`, `statix`) |
+| `hook_triggers` | No | Vector of allowlisted linter target names (`ruff`, `shellcheck`, `clippy`, `clj-kondo`, `statix`, `golangci-lint`) |
 
 The outer envelope (`frontmatter`, `profile_defs`, `hook_triggers`) is stripped before handing the inner IR document (`id`, `title`, `description`, `tags`, `citations`, `extensions`, `nodes`) to `citena.api`.
 
@@ -43,6 +43,7 @@ Closed Draft 2020-12 JSON Schemas are exported for `ablation-details`, `check-fr
 | `clippy` | `lint_levels`, `config` | `clippy-lints.toml`, `clippy.flags`, `clippy.toml` (when `config` is non-empty) |
 | `clj-kondo` | `linters`, `config` | `clj-kondo.edn` |
 | `statix` | `disabled`, `ignore` | `statix.toml` |
+| `golangci-lint` | `default`, `enable`, `disable`, `settings`, `exclusions_presets`, `formatters_enable`, `formatters_settings` | `.golangci.yaml` |
 
 Every `linter_rule` node declares `id`, `target`, `rule`, and target-typed `fragment`, plus optional `cost_class` (`fast | medium | slow`, default `fast`), `scope` (`file | project | workspace | diff`, default `file`), `autofixable` (default `false`), and `skill_projection` (`omit | rule_name | agent_reason`, shipped default `omit`).
 
@@ -125,11 +126,11 @@ Freshness and quality checks run strictly offline with zero wall-clock calls:
 
 Agent-facing skill documents use uppercase `SKILL.md` with canonical sorted YAML 1.2 frontmatter, while maintainer, audit, handbook, and linter outputs use lowercase filenames:
 
-- **Direct CLI `build` layout:** `SKILL.md` (or `profiles/<profile>/SKILL.md` under `--all-profiles`), `rationale.md`, `provenance.json`, `handbook.md`, and `linters/*`.
+- **Direct CLI `build` layout:** `SKILL.md` (or `profiles/<profile>/SKILL.md` under `--all-profiles`), `rationale.md`, `provenance.yaml`, `handbook.md`, and `linters/*`.
 - **Partitioned Nix bundle layout (`mkSkillBundle`):**
-  - `$out/skills/<name>/SKILL.md` (strictly agent-facing; never contains `rationale.md`, `provenance.json`, `handbook.md`, or `linters/`).
+  - `$out/skills/<name>/SKILL.md` (strictly agent-facing; never contains `rationale.md`, `provenance.yaml`, `handbook.md`, or `linters/`).
   - `$out/profiles/<profile>/skills/<name>/SKILL.md` (when `allProfiles = true`).
-  - `$out/meta/<name>/{rationale.md,provenance.json,handbook.md}`.
+  - `$out/meta/<name>/{rationale.md,provenance.yaml,handbook.md}`.
   - `$out/linters/<name>/*`.
 
 ## Offline CLI exit-code truth table
@@ -137,6 +138,6 @@ Agent-facing skill documents use uppercase `SKILL.md` with canonical sorted YAML
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Success (including `ablation_policy: warn` warnings without `--strict-ablation`) |
-| `1` | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, `synth.lock.json` mismatch, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
+| `1` | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, `synth.lock.yaml` mismatch, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
 | `2` | CLI usage error, invalid manifest or schema input, or path/symlink containment violation |
 | `3` | Unexpected I/O error or external `synth --cmd` execution failure |

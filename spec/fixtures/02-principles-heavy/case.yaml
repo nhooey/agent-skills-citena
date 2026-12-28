@@ -8,7 +8,7 @@ expected_files:
   - profiles/frontier/SKILL.md
   - profiles/legacy/SKILL.md
   - profiles/small/SKILL.md
-  - provenance.json
+  - provenance.yaml
   - rationale.md
 legacy_contains:
   - "Separate pure decision logic from effectful I/O boundaries"

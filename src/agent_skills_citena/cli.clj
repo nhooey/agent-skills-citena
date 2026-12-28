@@ -226,7 +226,7 @@
    :sources {:ref "<file>" :desc "Override sources.yaml path"}
    :citations {:ref "<file>" :desc "Override citations.yaml path"}
    :ledger {:ref "<file>" :coerce [:string] :desc "Observation or ablation ledger path (repeatable)"}
-   :lock {:ref "<file>" :desc "Override synth.lock.json path"}
+   :lock {:ref "<file>" :desc "Override synth.lock.yaml path"}
    :watch {:ref "<file>" :desc "Override watch.yaml path"}
    :allow-store-root {:ref "<path>" :coerce [:string] :desc "Declared read-only /nix/store symlink root (repeatable)"}
    :show-private {:coerce :boolean :desc "Disable private witness redaction"}
@@ -604,7 +604,7 @@
                            :let [lock-p (bfs/path (:lock-path raw-project))
                                  parent-dir (or (some-> (bfs/parent lock-p) str) ".")
                                  filename (bfs/file-name lock-p)]
-                           _ (fs/write-outputs-atomically! parent-dir {filename (:lock-json lock-val)})]
+                           _ (fs/write-outputs-atomically! parent-dir {filename (:lock-yaml lock-val)})]
              (result/ok {:mode :write :val lock-val}))
            (result/map-ok (api/synth-plan raw-project common-opts)
                           #(hash-map :mode :plan :val %))))
@@ -647,7 +647,9 @@
      (fn [v]
        {:exit exit-ok
         :stdout (if (= :report query-kw)
-                  (:json v)
+                  (if (= "json" fmt)
+                    (format-json (:report v))
+                    (:yaml v))
                   (if (= "json" fmt)
                     (format-json v)
                     (str (json/generate-string v {:pretty true}) "\n")))
@@ -704,7 +706,7 @@
   [synth-cmd-argv]
   [(command-entry
     ["verify"]
-    "Verify skill manifest, drift, watch gaps, linter rules, synth.lock.json, and ablation ledgers offline"
+    "Verify skill manifest, drift, watch gaps, linter rules, synth.lock.yaml, and ablation ledgers offline"
     (merge project-base-spec
            {:profile {:ref "<name>" :desc "Expected skill profile for ablation checks"}
             :enforcement {:ref "<file>" :desc "Optional effective-enforcement.json/yaml override"}
@@ -718,7 +720,7 @@
     handle-verify)
    (command-entry
     ["build"]
-    "Compose and atomically emit SKILL.md, rationale.md, provenance.json, handbook.md, and linters/*"
+    "Compose and atomically emit SKILL.md, rationale.md, provenance.yaml, handbook.md, and linters/*"
     (merge project-base-spec
            {:profile {:ref "<name>" :desc "Single skill profile to emit"}
             :all-profiles {:coerce :boolean :desc "Emit profiles/<p>/SKILL.md for every configured profile"}
@@ -754,7 +756,7 @@
     "Plan/check synthesis lock or run explicit argv-only --cmd synthesizer"
     (merge project-base-spec
            {:check {:coerce :boolean :desc "Check synthesis lock freshness (default)"}
-            :write {:coerce :boolean :desc "Run external synthesizer via --cmd and update synth.lock.json"}
+            :write {:coerce :boolean :desc "Run external synthesizer via --cmd and update synth.lock.yaml"}
             :node {:ref "<ID>" :coerce [:string] :desc "Restrict synthesis to specified node IDs (repeatable)"}
             :force {:coerce :boolean :desc "Re-run even fresh synthesis nodes"}
             :timeout {:ref "<sec>" :coerce :long :desc "External synthesizer command timeout in seconds"}})
