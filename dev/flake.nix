@@ -15,6 +15,34 @@
 
     dev-systems.url = "github:nix-systems/default";
 
+    clojure-repl-nix = {
+      url = "github:nhooey/clojure-repl-nix";
+      inputs = {
+        flake-parts.follows = "dev-flake-parts";
+        nixpkgs.follows = "dev-nixpkgs";
+        systems.follows = "dev-systems";
+      };
+    };
+
+    devshell = {
+      url = "github:numtide/devshell";
+      inputs.nixpkgs.follows = "dev-nixpkgs";
+    };
+
+    document-skills = {
+      url = "github:nhooey/document-skills";
+      inputs = {
+        flake-parts.follows = "dev-flake-parts";
+        nixpkgs.follows = "dev-nixpkgs";
+        systems.follows = "dev-systems";
+      };
+    };
+
+    nix-perf = {
+      url = "github:nhooey/nix-perf";
+      inputs.nixpkgs.follows = "dev-nixpkgs";
+    };
+
     treefmt-nix = {
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "dev-nixpkgs";

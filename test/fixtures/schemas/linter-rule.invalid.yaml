@@ -1,0 +1,7 @@
+kind: linter_rule
+id: bad-clippy-rule
+target: clippy
+rule: clippy::unwrap_used
+fragment:
+  select:
+    - E501

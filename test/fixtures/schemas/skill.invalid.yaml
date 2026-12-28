@@ -1,0 +1,11 @@
+schema_version: 1
+frontmatter:
+  name: invalid-skill
+  description: Contains an unallowlisted hook trigger and an unknown top-level key.
+profile_defs:
+  frontier:
+    default_mode: full
+hook_triggers:
+  - arbitrary-shell-command
+unexpected_field: true
+nodes: []

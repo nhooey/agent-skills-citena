@@ -1,0 +1,43 @@
+# Complete shipped defaults for agent-skills-citena.
+# Sparse caller or project overrides merge maps recursively and replace lists whole.
+ablation:
+  max_age_days: 90
+  min_trials_k: 5
+  policy: warn
+emit:
+  handbook_filename: handbook.md
+  provenance_filename: provenance.json
+  rationale_filename: rationale.md
+  schemas_dir: schemas
+  skill_filename: SKILL.md
+linter:
+  check_fragments_filename: check-fragments.json
+  default_skill_projection: omit
+  output_dir: linters
+  targets:
+    - ruff
+    - shellcheck
+    - clippy
+    - clj-kondo
+    - statix
+profiles:
+  default_fidelity: full
+  definitions:
+    frontier:
+      default_mode: full
+      description: Frontier model profile
+    legacy:
+      default_mode: full
+      description: Legacy model profile
+    small:
+      default_mode: full
+      description: Small model profile
+schema:
+  definitions_path: "#/$defs/"
+  draft: https://json-schema.org/draft/2020-12/schema
+  exported_schemas:
+    - ablation-details
+    - check-fragments
+    - effective-enforcement
+    - linter-rule
+    - skill

@@ -1,0 +1,11 @@
+profile: frontier
+model_id: claude-opus-4-6
+trials_k: 5
+with_skill:
+  pass_at_k: 1.0
+  pass_pow_k: 0.8
+without_skill:
+  pass_at_k: 0.6
+  pass_pow_k: 0.2
+token_delta: 420
+grader_kind: deterministic
