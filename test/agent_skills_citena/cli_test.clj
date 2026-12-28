@@ -254,7 +254,7 @@
           (is (= 0 (:exit res1)) (pr-str res1))
           (is (bfs/exists? (.resolve out-dir "SKILL.md")))
           (is (bfs/exists? (.resolve out-dir "rationale.md")))
-          (is (bfs/exists? (.resolve out-dir "provenance.json")))
+          (is (bfs/exists? (.resolve out-dir "provenance.yaml")))
           (is (bfs/exists? (.resolve out-dir "handbook.md")))
           (is (bfs/exists? (.resolve out-dir "linters/check-fragments.json")))
           (is (= 0 (:exit res2)) (pr-str res2))
@@ -361,7 +361,7 @@
             src-dir (.resolve tmp "sources")]
         (write-sample-project! proj-dir src-dir :synth? true)
 
-        (testing "synth check reports exit 1 when synth.lock.json is missing"
+        (testing "synth check reports exit 1 when synth.lock.yaml is missing"
           (let [plan (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
             (is (= 1 (:exit plan)) (pr-str plan))))
 
@@ -369,13 +369,13 @@
           (let [res (cli/run-cli ["synth" "--project" (str proj-dir) "--write"])]
             (is (= 2 (:exit res)) (pr-str res))))
 
-        (testing "synth --cmd executes argv-only with scrubbed env and updates synth.lock.json atomically"
+        (testing "synth --cmd executes argv-only with scrubbed env and updates synth.lock.yaml atomically"
           (let [res (cli/run-cli ["synth" "--project" (str proj-dir)
                                   "--timeout" "10"
                                   "--cmd" "/usr/bin/printf" "Synthesized summary.\n"])
                 plan-after (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
             (is (= 0 (:exit res)) (pr-str res))
-            (is (bfs/exists? (.resolve proj-dir "synth.lock.json")))
+            (is (bfs/exists? (.resolve proj-dir "synth.lock.yaml")))
             (is (= 0 (:exit plan-after)) (pr-str plan-after))))
 
         (testing "synth --cmd non-zero exit maps to exit 3"

@@ -13,7 +13,7 @@ expected_files:
   - linters/hook-triggers.json
   - linters/ruff.toml
   - linters/shellcheck.flags
-  - provenance.json
+  - provenance.yaml
   - rationale.md
 skill_contains:
   - "name: hygiene-linter-pilot"

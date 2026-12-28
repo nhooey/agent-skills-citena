@@ -11,7 +11,7 @@
 
 (def phase1-linter-targets
   "Closed Phase 1 allowlist of linter target keywords."
-  [:ruff :shellcheck :clippy :clj-kondo :statix])
+  [:ruff :shellcheck :clippy :clj-kondo :statix :golangci-lint])
 
 (def skill-extension-keys
   "Skill-layer metadata keys permitted on every IR node via `citena.api`'s
@@ -109,6 +109,16 @@
     [:disabled {:optional true} [:vector :citena/NonEmptyString]]
     [:ignore {:optional true} [:vector :citena/NonEmptyString]]]
 
+   :skill/GolangciLintFragment
+   [:map {:closed true}
+    [:default {:optional true} [:enum :standard :all :none :fast]]
+    [:enable {:optional true} [:vector :citena/NonEmptyString]]
+    [:disable {:optional true} [:vector :citena/NonEmptyString]]
+    [:settings {:optional true} [:map]]
+    [:exclusions_presets {:optional true} [:vector [:enum :comments :std-error-handling :common-false-positives :legacy]]]
+    [:formatters_enable {:optional true} [:vector :citena/NonEmptyString]]
+    [:formatters_settings {:optional true} [:map]]]
+
    :skill/RuffLinterRuleNode
    (linter-rule-node-schema :ruff [:ref :skill/RuffFragment])
 
@@ -124,13 +134,17 @@
    :skill/StatixLinterRuleNode
    (linter-rule-node-schema :statix [:ref :skill/StatixFragment])
 
+   :skill/GolangciLintLinterRuleNode
+   (linter-rule-node-schema :golangci-lint [:ref :skill/GolangciLintFragment])
+
    :skill/LinterRuleNode
    [:multi {:dispatch :target}
     [:ruff [:ref :skill/RuffLinterRuleNode]]
     [:shellcheck [:ref :skill/ShellcheckLinterRuleNode]]
     [:clippy [:ref :skill/ClippyLinterRuleNode]]
     [:clj-kondo [:ref :skill/CljKondoLinterRuleNode]]
-    [:statix [:ref :skill/StatixLinterRuleNode]]]
+    [:statix [:ref :skill/StatixLinterRuleNode]]
+    [:golangci-lint [:ref :skill/GolangciLintLinterRuleNode]]]
 
    :skill/IrSectionNode
    (closed-skill-ir-node :section

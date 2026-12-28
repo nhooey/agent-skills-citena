@@ -192,8 +192,9 @@
               [watch-path watch-raw]
               (when (nil? (:watch project))
                 (manifests/find-first-file raw-files ["watch.yaml"]))
-              lock-raw (when (nil? (:synth-lock project))
-                         (get raw-files "synth.lock.json"))
+              [lock-path lock-raw]
+              (when (nil? (:synth-lock project))
+                (manifests/find-first-file raw-files ["synth.lock.yaml" "synth.lock.json"]))
               ledger-entries (collect-raw-ledger-entries raw-files)]
           (result/let-ok [[parsed-skill parsed-src parsed-cit parsed-watch parsed-lock parsed-ledgers]
                           (result/collect
@@ -220,9 +221,8 @@
                                                [:watch])
                                    (result/ok v))))
                               (result/ok nil))
-                            (if (some? lock-raw)
-                              (result/bind (manifests/decode-file-content lock-raw [:synth-lock])
-                                           #(manifests/parse-json-string % [:synth-lock]))
+                            (if lock-path
+                              (manifests/parse-yaml-file lock-path lock-raw)
                               (result/ok nil))
                             (result/collect
                              (map (fn [[lp lraw]]
@@ -418,13 +418,13 @@
                                      linter-failure-codes))
                warnings (vec (concat (:warnings ablation-report)
                                      (:warnings linter-report)))
-               passed? (and (true? (:passed? citena-report))
+               passed? (and (true? (:passed citena-report))
                             (true? (:passed? ablation-report))
                             (true? (:passed? linter-report)))]
            (result/ok
             (medley/assoc-some
              {:passed? passed?
-              :strict? (:strict? citena-report)
+              :strict? (:strict citena-report)
               :exit_code (if passed? 0 1)
               :failures failures
               :warnings warnings

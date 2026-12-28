@@ -250,7 +250,7 @@
       (let [files (:files (:value single))]
         (is (contains? files "SKILL.md"))
         (is (contains? files "rationale.md"))
-        (is (contains? files "provenance.json"))
+        (is (contains? files "provenance.yaml"))
         (is (contains? files "handbook.md"))
         (is (contains? files "linters/check-fragments.json"))
         (is (= "hello\n" (get files "extra/custom.txt")))))
@@ -263,7 +263,7 @@
         (is (contains? files "profiles/small/SKILL.md"))
         (is (contains? files "handbook.md"))
         (is (contains? files "rationale.md"))
-        (is (contains? files "provenance.json"))))))
+        (is (contains? files "provenance.yaml"))))))
 
 (deftest compose-linters-merge-and-conflict-test
   (let [skill-a {:schema_version 1
@@ -321,7 +321,7 @@
     (let [locked (api/synth-lock proj {:synthesizer (fn [_payload] "Handle errors explicitly.")})]
       (is (result/ok? locked) (pr-str locked))
       (is (= ["summary"] (:updated_ids (:value locked))))
-      (is (string? (:lock-json (:value locked))))
+      (is (string? (:lock-yaml (:value locked))))
       (let [proj-locked (assoc proj :synth-lock (:lock (:value locked)))
             plan-after (api/synth-plan proj-locked)]
         (is (result/ok? plan-after) (pr-str plan-after))
@@ -338,8 +338,8 @@
       (is (result/ok? prov-redacted) (pr-str prov-redacted))
       (is (result/ok? prov-shown) (pr-str prov-shown))
       (is (result/ok? clusters) (pr-str clusters))
-      (is (not (string/includes? (:json (:value prov-redacted)) "/Users/secret/internal/errors.md")))
-      (is (string/includes? (:json (:value prov-shown)) "/Users/secret/internal/errors.md"))
+      (is (not (string/includes? (:yaml (:value prov-redacted)) "/Users/secret/internal/errors.md")))
+      (is (string/includes? (:yaml (:value prov-shown)) "/Users/secret/internal/errors.md"))
       (is (result/ok? pairs-redacted) (pr-str pairs-redacted))
       (is (result/ok? pairs-shown) (pr-str pairs-shown))
       (is (not (string/includes? (json/generate-string (:value pairs-redacted))

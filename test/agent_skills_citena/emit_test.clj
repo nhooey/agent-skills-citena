@@ -101,7 +101,7 @@
           skill-md (get files "SKILL.md")
           handbook-md (get files "handbook.md")
           rationale-md (get files "rationale.md")
-          provenance-json (get files "provenance.json")
+          provenance-yaml (get files "provenance.yaml")
           check-frags-json (get files "linters/check-fragments.json")]
       (testing "emits expected single-profile layout"
         (is (= ["SKILL.md"
@@ -112,7 +112,7 @@
                 "linters/clippy.toml"
                 "linters/hook-triggers.json"
                 "linters/ruff.toml"
-                "provenance.json"
+                "provenance.yaml"
                 "rationale.md"]
                (vec (keys files)))))
 
@@ -145,8 +145,10 @@
         (is (string/includes? rationale-md "| `basic-borrow-checker` | full | omit (absorbed) | omit (absorbed) | omit (absorbed) | — |"))
         (is (not (string/includes? rationale-md secret-local-path))))
 
-      (testing "provenance.json and check-fragments.json are valid and redacted"
-        (is (not (string/includes? provenance-json secret-local-path)))
+      (testing "provenance.yaml and check-fragments.json are valid YAML 1.2 / JSON and redacted"
+        (is (string/includes? provenance-yaml "schema_version:"))
+        (is (string/ends-with? provenance-yaml "\n"))
+        (is (not (string/includes? provenance-yaml secret-local-path)))
         (let [cf (schema/decode :skill/CheckFragments (json/parse-string check-frags-json))]
           (is (result/ok? (schema/validate :skill/CheckFragments cf)))
           (is (= 2 (count (:fragments cf)))))))))
@@ -166,7 +168,7 @@
         (is (contains? files "profiles/legacy/SKILL.md"))
         (is (contains? files "handbook.md"))
         (is (contains? files "rationale.md"))
-        (is (contains? files "provenance.json"))
+        (is (contains? files "provenance.yaml"))
         (is (contains? files "linters/check-fragments.json"))
         (is (contains? files "linters/ruff.toml"))
         ;; Frontier uses cue; legacy uses full prose.
