@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - ablation-and-observation-ledger-verification
   - reviewer-pairs-and-offline-source-verification
