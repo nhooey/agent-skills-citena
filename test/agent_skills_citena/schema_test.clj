@@ -164,8 +164,20 @@
                    :scope :workspace
                    :autofixable true
                    :skill_projection :omit
-                   :fragment {:disabled ["repeated_keys"]}}]]
-    (testing "accepts all five Phase 1 linter target variants"
+                   :fragment {:disabled ["repeated_keys"]}}
+                  {:kind :linter_rule
+                   :id "go-errcheck"
+                   :target :golangci-lint
+                   :rule "errcheck"
+                   :cost_class :fast
+                   :scope :project
+                   :autofixable false
+                   :skill_projection :omit
+                   :fragment {:default :none
+                              :enable ["errcheck"]
+                              :exclusions_presets [:std-error-handling]
+                              :formatters_enable ["gofumpt"]}}]]
+    (testing "accepts all Phase 1 linter target variants"
       (doseq [v variants]
         (is (result/ok? (schema/validate :skill/LinterRuleNode v)) (pr-str v))))
 
@@ -274,7 +286,8 @@
                                  :shellcheck {:enable [rule] :severity :warning}
                                  :clippy {:lint_levels {rule :deny}}
                                  :clj-kondo {:linters {:unused-binding {:level :error}}}
-                                 :statix {:disabled [rule]})
+                                 :statix {:disabled [rule]}
+                                 :golangci-lint {:default :none :enable [rule]})
                       node {:kind :linter_rule
                             :id id
                             :target target

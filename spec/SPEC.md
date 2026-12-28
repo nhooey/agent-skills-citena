@@ -16,7 +16,7 @@ A skill project declares a Hybrid B manifest in `skill.yaml` (or `skill.yml` / `
 | `schema_version` | Yes | Must equal `1` |
 | `frontmatter` | Yes | Closed map with `name`, `description`, and optional `tags` and `applies_to` |
 | `profile_defs` | Yes | Map from non-empty profile name to `{description?, default_mode?, model_tier?}` |
-| `hook_triggers` | No | Vector of allowlisted linter target names (`ruff`, `shellcheck`, `clippy`, `clj-kondo`, `statix`) |
+| `hook_triggers` | No | Vector of allowlisted linter target names (`ruff`, `shellcheck`, `clippy`, `clj-kondo`, `statix`, `golangci-lint`) |
 
 The outer envelope (`frontmatter`, `profile_defs`, `hook_triggers`) is stripped before handing the inner IR document (`id`, `title`, `description`, `tags`, `citations`, `extensions`, `nodes`) to `citena.api`.
 
@@ -43,6 +43,7 @@ Closed Draft 2020-12 JSON Schemas are exported for `ablation-details`, `check-fr
 | `clippy` | `lint_levels`, `config` | `clippy-lints.toml`, `clippy.flags`, `clippy.toml` (when `config` is non-empty) |
 | `clj-kondo` | `linters`, `config` | `clj-kondo.edn` |
 | `statix` | `disabled`, `ignore` | `statix.toml` |
+| `golangci-lint` | `default`, `enable`, `disable`, `settings`, `exclusions_presets`, `formatters_enable`, `formatters_settings` | `.golangci.yaml` |
 
 Every `linter_rule` node declares `id`, `target`, `rule`, and target-typed `fragment`, plus optional `cost_class` (`fast | medium | slow`, default `fast`), `scope` (`file | project | workspace | diff`, default `file`), `autofixable` (default `false`), and `skill_projection` (`omit | rule_name | agent_reason`, shipped default `omit`).
 

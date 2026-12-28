@@ -5,6 +5,7 @@ let
     "clippy"
     "clj-kondo"
     "statix"
+    "golangci-lint"
   ];
 
   renderSourceArgs =
@@ -216,6 +217,13 @@ let
           runtimeInputs = [ pkgs.statix ];
           text = ''
             exec statix check -c ${lib.escapeShellArg "${cfgDir}/statix.toml"} "$@"
+          '';
+        };
+        golangci-lint = pkgs.writeShellApplication {
+          name = "skill-hook-golangci-lint";
+          runtimeInputs = [ pkgs.golangci-lint ];
+          text = ''
+            exec golangci-lint run --config ${lib.escapeShellArg "${cfgDir}/.golangci.yaml"} "$@"
           '';
         };
       };

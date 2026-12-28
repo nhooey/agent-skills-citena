@@ -7,6 +7,7 @@
    [agent-skills-citena.defaults :as defaults]
    [agent-skills-citena.linters.clippy :as clippy]
    [agent-skills-citena.linters.clj-kondo :as clj-kondo]
+   [agent-skills-citena.linters.golangci-lint :as golangci-lint]
    [agent-skills-citena.linters.ruff :as ruff]
    [agent-skills-citena.linters.shellcheck :as shellcheck]
    [agent-skills-citena.linters.statix :as statix]
@@ -23,7 +24,8 @@
    :shellcheck shellcheck/target-spec
    :clippy clippy/target-spec
    :clj-kondo clj-kondo/target-spec
-   :statix statix/target-spec})
+   :statix statix/target-spec
+   :golangci-lint golangci-lint/target-spec})
 
 (def ^:private non-included-dispositions
   #{:omitted :rejected :superseded})
@@ -107,7 +109,8 @@
                        [:shellcheck (payload-schema-for-target :shellcheck [:ref :skill/ShellcheckFragment])]
                        [:clippy (payload-schema-for-target :clippy [:ref :skill/ClippyFragment])]
                        [:clj-kondo (payload-schema-for-target :clj-kondo [:ref :skill/CljKondoFragment])]
-                       [:statix (payload-schema-for-target :statix [:ref :skill/StatixFragment])]]
+                       [:statix (payload-schema-for-target :statix [:ref :skill/StatixFragment])]
+                       [:golangci-lint (payload-schema-for-target :golangci-lint [:ref :skill/GolangciLintFragment])]]
          extra-entries (map (fn [target-kw]
                               [target-kw (payload-schema-for-target target-kw (get schema-extras target-kw))])
                             (sort-by name (keys schema-extras)))]
