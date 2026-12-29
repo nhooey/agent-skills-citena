@@ -42,7 +42,7 @@
                           :private true
                           :visibility :private}
                          {:witness_id "w-rust-guide"
-                          :kind :git_file
+                          :kind :vcs_file
                           :repo "https://example.invalid/rust-guide"
                           :rev "0123456789abcdef"
                           :path "docs/errors.md"})
