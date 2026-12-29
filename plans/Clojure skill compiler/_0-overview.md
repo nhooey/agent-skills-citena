@@ -9,6 +9,8 @@ needs:
 
 # Clojure skill compiler
 
+Implements the skill-specific Clojure compiler, offline CLI, Nix packaging hooks, and pilot conformance suite on top of `io.github.nhooey/citena`.
+
 ## Observed state
 
 `master` (`7f4c252`) already ships the Plan `15` root skeleton (`flake.nix`, `flake.lock`, `dev/flake.nix`, `dev/flake.lock`, `dev/flake-module.nix`, `.agents/skills.yaml` with `family: applications`, `.envrc`, `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`, `README.md`), while `DESIGN.md` is being reconciled or archived (`docs/design.md` or archival header).
@@ -19,7 +21,6 @@ No Clojure project files (`deps.edn`, `deps-lock.json`, `nix/toolchain.nix`, `sr
 - Domain-agnostic UTF-8 Markdown anchoring, 4-state + `:unanchored` drift detection, `mode: absence`, ancestry graphs, Hybrid B IR lowering, locked synthesis (`synth.lock.json`), and `tree-sitter` code-form anchoring belong to `citena` (`io.github.nhooey/citena`, Phase 1 merged on `master` at `3ed00fc`).
 - Harness taxonomies, per-harness YAML specification leaves, and `tmux` probe runners belong to `agent-harness-specs`.
 - Alternative runtime packages (`TieredStopAtLevel=1`, `customJdk`, JDK Leyden AOT cache, GraalVM `native-image`) and `github:nhooey/nix-perf` benchmarking and historical statistics belong to [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md) so they never block core delivery or pilot iteration.
-- Rewriting `agent-skills-citena` in Rust belongs to [Native Rust client](../Native%20Rust%20client/_0-overview.md); this plan implements the complete skill layer in Clojure as a direct `deps.edn` client of `citena` so schemas, linter projectors, and pilot skills iterate at REPL speed.
 - Hybrid A prose-first authoring (`SKILL.src.md` with custom `{#rule-id}` block attributes) is deferred until Phase 1 Hybrid B validates the 3 pilot skills.
 - Zero-dependency Babashka direct loading of Clojure core namespaces is out of scope (`bb` is used for standalone `tools/` scripts only).
 - Automated multi-model `pass^k` orchestration runners, full 4-level FRBR modeling, formal Toulmin/AIF argumentation sub-graphs, and self-hosting spec-to-code generation are out of scope for Phase 1; this plan verifies checked-in ablation ledgers offline and validates pilots with manual or semi-automated A/B spot checks first.

@@ -21,8 +21,6 @@ export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
 
 expected_schemas=(
   ablation-details.schema.json
-  check-fragments.schema.json
-  effective-enforcement.schema.json
   linter-rule.schema.json
   skill.schema.json
 )

@@ -1,17 +1,19 @@
 (ns agent-skills-citena.schema
   "Authoritative closed Malli schemas, `citena.api` extension seams, fidelity
-  ladder invariants, and offline Draft 2020-12 JSON Schema exporter for
-  `agent-skills-citena`."
+  ladder invariants, `norma` v`1.0` wire-contract schemas (`check-fragments`
+  and `effective-enforcement`), and offline Draft 2020-12 JSON Schema exporter
+  for `agent-skills-citena`."
   (:require
    [agent-skills-citena.defaults :as defaults]
    [citena.result :as result]
    [citena.schema :as citena-schema]
-   [clojure.java.io :as io]
+   [citena.shell.fs :as citena-fs]
    [clojure.string :as string]))
 
-(def phase1-linter-targets
-  "Closed Phase 1 allowlist of linter target keywords."
-  [:ruff :shellcheck :clippy :clj-kondo :statix :golangci-lint])
+(def builtin-tools
+  "Closed allowlist of built-in `norma` deterministic tool keywords."
+  [:ruff :shellcheck :clippy :clj-kondo :statix :golangci-lint
+   :rumdl :ast-grep :command-guard :rubric-bundle])
 
 (def skill-extension-keys
   "Skill-layer metadata keys permitted on every IR node via `citena.api`'s
@@ -23,66 +25,60 @@
    [:double {:min 0.0 :max 1.0}]
    [:int {:min 0 :max 1}]])
 
+(def ^:private rule-id-schema
+  [:re {:error/message "must be a rule identifier matching [a-z][a-z0-9._:/-]*"}
+   #"^[a-z][a-z0-9._:/-]*$"])
+
+(def ^:private alias-key-schema
+  [:re {:error/message "must be a lowercase alias matching [a-z][a-z0-9_-]*"}
+   #"^[a-z][a-z0-9_-]*$"])
+
+(def ^:private canonical-tool-id-schema
+  [:re {:error/message "must be a canonical tool ID matching tool.[a-z][a-z0-9_.-]*"}
+   #"^tool\.[a-z][a-z0-9_.-]*$"])
+
 (def ^:private fidelity-node-entries
   [[:cue {:optional true} :citena/NonEmptyString]
    [:profile_modes {:optional true} [:ref :skill/ProfileModes]]
    [:model_absorbed {:optional true} :boolean]])
 
-(defn- closed-skill-ir-node
-  [kind fields]
-  (into [:map {:closed true}
-         [:kind [:= kind]]]
-        (concat citena-schema/ir-common-node-entries
-                fidelity-node-entries
-                fields)))
-
 (defn- linter-rule-node-schema
-  [target-kw fragment-schema]
+  [tool-kw fragment-schema]
   (into [:map {:closed true}
          [:kind [:= :linter_rule]]
-         [:target [:= target-kw]]
-         [:rule :citena/NonEmptyString]
+         [:tool [:= tool-kw]]
+         [:rule_id [:ref :skill/RuleId]]
          [:fragment fragment-schema]
+         [:check_kind {:optional true} [:ref :skill/DeterministicCheckKind]]
+         [:determinism {:optional true} [:ref :skill/Determinism]]
+         [:sandbox_safe {:optional true} :boolean]
          [:cost_class {:optional true} [:ref :skill/CostClass]]
          [:scope {:optional true} [:ref :skill/CheckScope]]
-         [:autofixable {:optional true} :boolean]
+         [:supports_scopes {:optional true} [:vector {:min 1} [:ref :skill/CheckScope]]]
+         [:canonical_tools {:optional true} [:vector {:min 1} [:ref :skill/CanonicalToolId]]]
+         [:autofix {:optional true} [:ref :skill/Autofix]]
+         [:default_placement {:optional true} [:ref :skill/DefaultPlacement]]
+         [:description {:optional true} :citena/NonEmptyString]
+         [:provenance_ref {:optional true} :citena/NonEmptyString]
          [:skill_projection {:optional true} [:ref :skill/SkillProjection]]]
         (concat citena-schema/ir-common-node-entries
                 fidelity-node-entries)))
 
-(def ^:private skill-definitions
-  {:skill/LinterTarget (into [:enum] phase1-linter-targets)
-   :skill/FidelityMode [:enum :full :cue :omit]
-   :skill/SkillProjection [:enum :omit :rule_name :agent_reason]
-   :skill/CostClass [:enum :fast :medium :slow]
-   :skill/CheckScope [:enum :file :project :workspace :diff]
-   :skill/GraderKind [:enum :deterministic :rubric :human :hybrid]
-   :skill/AblationPolicy [:enum :warn :strict :off]
-   :skill/EnforcementSeverity [:enum :error :warning :info :off]
+(def ^:private ir-node-schemas
+  "Programmatically derived closed schemas for all 7 core `citena` IR node
+  kinds plus `:skill/SkillNode`, avoiding any hand-copied `Ir*Node` definitions."
+  (citena-schema/build-ir-node-schemas
+   {:node-ref :skill/SkillNode
+    :extra-common-entries fidelity-node-entries
+    :extra-branches [[:linter_rule [:ref :skill/LinterRuleNode]]]}))
 
-   :skill/ProfileModes
-   [:map-of :citena/NonEmptyString [:ref :skill/FidelityMode]]
-
-   :skill/Frontmatter
-   [:map {:closed true}
-    [:name :citena/NonEmptyString]
-    [:description :citena/NonEmptyString]
-    [:tags {:optional true} [:vector :citena/NonEmptyString]]
-    [:applies_to {:optional true} [:vector :citena/NonEmptyString]]]
-
-   :skill/ProfileDef
-   [:map {:closed true}
-    [:description {:optional true} :string]
-    [:default_mode {:optional true} [:ref :skill/FidelityMode]]
-    [:model_tier {:optional true} :citena/NonEmptyString]]
-
-   :skill/ProfileDefs
-   [:map-of :citena/NonEmptyString [:ref :skill/ProfileDef]]
-
-   :skill/RuffFragment
+(def ^:private builtin-tool-fragment-definitions
+  "Closed built-in tool fragment schemas matching `norma.schema` 1:1."
+  {:skill/RuffFragment
    [:map {:closed true}
     [:select {:optional true} [:vector :citena/NonEmptyString]]
     [:ignore {:optional true} [:vector :citena/NonEmptyString]]
+    [:extend_select {:optional true} [:vector :citena/NonEmptyString]]
     [:per_file_ignores {:optional true} [:map-of :citena/NonEmptyString [:vector :citena/NonEmptyString]]]
     [:options {:optional true} [:map]]]
 
@@ -91,12 +87,19 @@
     [:enable {:optional true} [:vector :citena/NonEmptyString]]
     [:disable {:optional true} [:vector :citena/NonEmptyString]]
     [:severity {:optional true} [:enum :error :warning :info :style]]
-    [:shell {:optional true} [:enum :sh :bash :dash :ksh]]
-    [:external_sources {:optional true} :boolean]]
+    [:dialect {:optional true} [:enum :sh :bash :dash :ksh]]
+    [:external_sources {:optional true} :boolean]
+    [:source_path {:optional true} :citena/NonEmptyString]]
 
    :skill/ClippyFragment
    [:map {:closed true}
-    [:lint_levels {:optional true} [:map-of :citena/NonEmptyString [:enum :allow :warn :deny :forbid]]]
+    [:lints {:optional true}
+     [:map-of :citena/NonEmptyString
+      [:or
+       [:enum :allow :warn :deny :forbid]
+       [:map {:closed true}
+        [:level [:enum :allow :warn :deny :forbid]]
+        [:priority {:optional true} :int]]]]]
     [:config {:optional true} [:map]]]
 
    :skill/CljKondoFragment
@@ -115,171 +118,281 @@
     [:enable {:optional true} [:vector :citena/NonEmptyString]]
     [:disable {:optional true} [:vector :citena/NonEmptyString]]
     [:settings {:optional true} [:map]]
-    [:exclusions_presets {:optional true} [:vector [:enum :comments :std-error-handling :common-false-positives :legacy]]]
-    [:formatters_enable {:optional true} [:vector :citena/NonEmptyString]]
-    [:formatters_settings {:optional true} [:map]]]
+    [:exclusions {:optional true}
+     [:map {:closed true}
+      [:presets {:optional true} [:vector :citena/NonEmptyString]]
+      [:rules {:optional true} [:vector [:map]]]]]
+    [:formatters {:optional true}
+     [:map {:closed true}
+      [:enable {:optional true} [:vector :citena/NonEmptyString]]
+      [:settings {:optional true} [:map]]]]]
 
-   :skill/RuffLinterRuleNode
-   (linter-rule-node-schema :ruff [:ref :skill/RuffFragment])
+   :skill/RumdlFragment
+   [:map {:closed true}
+    [:enable {:optional true} [:vector :citena/NonEmptyString]]
+    [:disable {:optional true} [:vector :citena/NonEmptyString]]
+    [:config {:optional true} [:map]]]
 
-   :skill/ShellcheckLinterRuleNode
-   (linter-rule-node-schema :shellcheck [:ref :skill/ShellcheckFragment])
+   :skill/AstGrepFragment
+   [:map {:closed true}
+    [:language :citena/NonEmptyString]
+    [:rule [:map]]
+    [:message :citena/NonEmptyString]
+    [:severity {:optional true} [:enum :error :warning :info :hint]]
+    [:fix {:optional true} :citena/NonEmptyString]
+    [:note {:optional true} :citena/NonEmptyString]
+    [:files {:optional true} [:vector :citena/NonEmptyString]]
+    [:ignores {:optional true} [:vector :citena/NonEmptyString]]]
 
-   :skill/ClippyLinterRuleNode
-   (linter-rule-node-schema :clippy [:ref :skill/ClippyFragment])
+   :skill/CommandGuardFragment
+   [:map {:closed true}
+    [:parser [:enum :shell_ast]]
+    [:action {:optional true} [:enum :deny :warn :allow]]
+    [:match {:optional true} [:map]]
+    [:deny_commands {:optional true} [:vector :citena/NonEmptyString]]
+    [:deny_patterns {:optional true} [:vector :citena/NonEmptyString]]
+    [:allow_commands {:optional true} [:vector :citena/NonEmptyString]]
+    [:message :citena/NonEmptyString]]
 
-   :skill/CljKondoLinterRuleNode
-   (linter-rule-node-schema :clj-kondo [:ref :skill/CljKondoFragment])
+   :skill/RubricBundleFragment
+   [:map {:closed true}
+    [:rubric :citena/NonEmptyString]
+    [:verdict_schema {:optional true}
+     [:map {:closed true}
+      [:allowed_verdicts [:vector {:min 1} :citena/NonEmptyString]]
+      [:require_rationale {:optional true} :boolean]
+      [:require_evidence_refs {:optional true} :boolean]]]]})
 
-   :skill/StatixLinterRuleNode
-   (linter-rule-node-schema :statix [:ref :skill/StatixFragment])
+(def tool->fragment-schema-key
+  "Maps each built-in tool keyword to its closed Malli fragment schema key."
+  {:ruff :skill/RuffFragment
+   :shellcheck :skill/ShellcheckFragment
+   :clippy :skill/ClippyFragment
+   :clj-kondo :skill/CljKondoFragment
+   :statix :skill/StatixFragment
+   :golangci-lint :skill/GolangciLintFragment
+   :rumdl :skill/RumdlFragment
+   :ast-grep :skill/AstGrepFragment
+   :command-guard :skill/CommandGuardFragment
+   :rubric-bundle :skill/RubricBundleFragment})
 
-   :skill/GolangciLintLinterRuleNode
-   (linter-rule-node-schema :golangci-lint [:ref :skill/GolangciLintFragment])
+(def ^:private tool->rule-node-key
+  {:ruff :skill/RuffLinterRuleNode
+   :shellcheck :skill/ShellcheckLinterRuleNode
+   :clippy :skill/ClippyLinterRuleNode
+   :clj-kondo :skill/CljKondoLinterRuleNode
+   :statix :skill/StatixLinterRuleNode
+   :golangci-lint :skill/GolangciLintLinterRuleNode
+   :rumdl :skill/RumdlLinterRuleNode
+   :ast-grep :skill/AstGrepLinterRuleNode
+   :command-guard :skill/CommandGuardLinterRuleNode
+   :rubric-bundle :skill/RubricBundleLinterRuleNode})
 
+(def ^:private linter-rule-node-definitions
+  (assoc
+   (into {}
+         (map (fn [tool-kw]
+                [(get tool->rule-node-key tool-kw)
+                 (linter-rule-node-schema tool-kw [:ref (get tool->fragment-schema-key tool-kw)])]))
+         builtin-tools)
    :skill/LinterRuleNode
-   [:multi {:dispatch :target}
-    [:ruff [:ref :skill/RuffLinterRuleNode]]
-    [:shellcheck [:ref :skill/ShellcheckLinterRuleNode]]
-    [:clippy [:ref :skill/ClippyLinterRuleNode]]
-    [:clj-kondo [:ref :skill/CljKondoLinterRuleNode]]
-    [:statix [:ref :skill/StatixLinterRuleNode]]
-    [:golangci-lint [:ref :skill/GolangciLintLinterRuleNode]]]
+   (into [:multi {:dispatch :tool}]
+         (map (fn [tool-kw]
+                [tool-kw [:ref (get tool->rule-node-key tool-kw)]]))
+         builtin-tools)))
 
-   :skill/IrSectionNode
-   (closed-skill-ir-node :section
-                         [[:level {:optional true} [:int {:min 1 :max 6}]]
-                          [:body {:optional true} :string]
-                          [:slots {:optional true} [:vector :citena/NonEmptyString]]
-                          [:children [:vector [:ref :skill/SkillNode]]]])
+;; ---------------------------------------------------------------------------
+;; Norma v1.0 wire-contract schemas (closed, string-keyed for YAML/JSON parity)
+;; ---------------------------------------------------------------------------
 
-   :skill/IrProseNode
-   (closed-skill-ir-node :prose
-                         [[:level {:optional true} [:int {:min 1 :max 6}]]
-                          [:body :string]
-                          [:slots {:optional true} [:vector :citena/NonEmptyString]]])
+(def ^:private norma-wire-definitions
+  {:norma/SchemaVersion [:= "1.0"]
+   :norma/RuleId rule-id-schema
+   :norma/AliasKey alias-key-schema
+   :norma/CanonicalToolId canonical-tool-id-schema
+   :norma/TracesTo [:or
+                    :citena/NonEmptyString
+                    [:vector {:min 1} :citena/NonEmptyString]]
+   :norma/EnforcementMode [:enum "error" "warn" "advisory" "off"]
+   :norma/WiringStatus [:enum "verified" "unverified" "missing"]
+   :norma/FailPolicy [:enum "fail_open" "fail_closed"]
+   :norma/EnforcementStrength [:enum "deterministic" "bypassable_deterministic"
+                               "hybrid" "inferential" "human_gate"]
+   :norma/EnforcementBucket [:enum "in_loop" "local_vcs" "nix_check" "forge_gate" "periodic"]
+   :norma/Severity [:enum "critical" "high" "medium" "low" "info"]
+   :norma/OnCapabilityGap [:enum "fail" "fallback_downstream" "fallback_sibling_surface"
+                           "degrade_to_advisory" "degrade_to_prose_with_exception"]
+   :norma/CostClass [:enum "instant" "fast" "medium" "slow"]
+   :norma/Scope [:enum "file" "changed_files" "package" "repo"]
+   :norma/Autofix [:enum "safe" "unsafe" "none"]
+   :norma/Determinism [:enum "deterministic" "bounded_nondeterministic" "probabilistic"]
 
-   :skill/IrExcerptNode
-   (closed-skill-ir-node :excerpt
-                         [[:source_id {:optional true} :citena/NonEmptyString]
-                          [:citation_id {:optional true} :citena/NonEmptyString]
-                          [:quote {:optional true} :string]
-                          [:body {:optional true} :string]
-                          [:slots {:optional true} [:vector :citena/NonEmptyString]]])
-
-   :skill/IrObservationNode
-   (closed-skill-ir-node :observation
-                         [[:ledger_id {:optional true} :citena/NonEmptyString]
-                          [:entry_id {:optional true} :citena/NonEmptyString]
-                          [:subject {:optional true} :citena/NonEmptyString]
-                          [:body {:optional true} :string]
-                          [:slots {:optional true} [:vector :citena/NonEmptyString]]
-                          [:details {:optional true} [:map]]])
-
-   :skill/IrBibliographicNode
-   (closed-skill-ir-node :bibliographic
-                         [[:work_id {:optional true} :citena/NonEmptyString]
-                          [:witness_id {:optional true} :citena/NonEmptyString]
-                          [:body {:optional true} :string]
-                          [:slots {:optional true} [:vector :citena/NonEmptyString]]])
-
-   :skill/IrCombineNode
-   (closed-skill-ir-node :combine
-                         [[:level {:optional true} [:int {:min 1 :max 6}]]
-                          [:separator {:optional true} :string]
-                          [:body {:optional true} :string]
-                          [:slots {:optional true} [:vector :citena/NonEmptyString]]
-                          [:children [:vector [:ref :skill/SkillNode]]]])
-
-   :skill/IrSynthesizeNode
-   (closed-skill-ir-node :synthesize
-                         [[:level {:optional true} [:int {:min 1 :max 6}]]
-                          [:prompt :citena/NonEmptyString]
-                          [:model :citena/NonEmptyString]
-                          [:params {:optional true} [:map]]
-                          [:lock_id {:optional true} :citena/NonEmptyString]
-                          [:children [:vector [:ref :skill/SkillNode]]]])
-
-   :skill/SkillNode
-   [:multi {:dispatch :kind}
-    [:section [:ref :skill/IrSectionNode]]
-    [:prose [:ref :skill/IrProseNode]]
-    [:excerpt [:ref :skill/IrExcerptNode]]
-    [:observation [:ref :skill/IrObservationNode]]
-    [:bibliographic [:ref :skill/IrBibliographicNode]]
-    [:combine [:ref :skill/IrCombineNode]]
-    [:synthesize [:ref :skill/IrSynthesizeNode]]
-    [:linter_rule [:ref :skill/LinterRuleNode]]]
-
-   :skill/SkillManifest
+   :norma/CapabilityGap
    [:map {:closed true}
-    [:schema_version [:= 1]]
-    [:frontmatter [:ref :skill/Frontmatter]]
-    [:profile_defs [:ref :skill/ProfileDefs]]
-    [:hook_triggers {:optional true} [:vector [:ref :skill/LinterTarget]]]
-    [:id {:optional true} :citena/NonEmptyString]
-    [:title {:optional true} :citena/NonEmptyString]
-    [:description {:optional true} :string]
-    [:tags {:optional true} [:vector :citena/NonEmptyString]]
-    [:citations {:optional true} [:vector [:ref :citena/IrCitation]]]
-    [:extensions {:optional true} [:map]]
-    [:nodes [:vector [:ref :skill/SkillNode]]]]
+    ["code" :citena/NonEmptyString]
+    ["severity" [:ref :norma/Severity]]
+    ["message" :citena/NonEmptyString]
+    ["stage" {:optional true} [:ref :norma/AliasKey]]
+    ["mitigation" {:optional true} :citena/NonEmptyString]]
 
-   :skill/CheckFragmentEntry
+   :norma/DefaultPlacement
    [:map {:closed true}
-    [:id :citena/NonEmptyString]
-    [:target [:ref :skill/LinterTarget]]
-    [:rule :citena/NonEmptyString]
-    [:cost_class [:ref :skill/CostClass]]
-    [:scope [:ref :skill/CheckScope]]
-    [:autofixable :boolean]
-    [:tags {:optional true} [:vector :citena/NonEmptyString]]
-    [:skill_projection [:ref :skill/SkillProjection]]
-    [:fragment [:map]]
-    [:traces_to {:optional true} [:vector :citena/NonEmptyString]]]
+    ["stages" {:optional true} [:vector {:min 1} [:ref :norma/AliasKey]]]
+    ["mode" {:optional true} [:ref :norma/EnforcementMode]]
+    ["max_vetoes" {:optional true} [:int {:min 1}]]
+    ["on_capability_gap" {:optional true} [:ref :norma/OnCapabilityGap]]]
 
-   :skill/CheckFragments
+   :norma/DeterministicCheck
    [:map {:closed true}
-    [:schema_version [:= 1]]
-    [:skill_name :citena/NonEmptyString]
-    [:fragments [:vector [:ref :skill/CheckFragmentEntry]]]]
+    ["rule_id" [:ref :norma/RuleId]]
+    ["tool" [:ref :norma/AliasKey]]
+    ["modality" [:= "deterministic"]]
+    ["kind" [:enum "linter_rule" "ast_pattern" "command_guard" "custom"]]
+    ["determinism" [:ref :norma/Determinism]]
+    ["sandbox_safe" :boolean]
+    ["cost_class" [:ref :norma/CostClass]]
+    ["scope" [:ref :norma/Scope]]
+    ["supports_scopes" {:optional true} [:vector {:min 1} [:ref :norma/Scope]]]
+    ["canonical_tools" {:optional true} [:vector {:min 1} [:ref :norma/CanonicalToolId]]]
+    ["autofix" {:optional true} [:ref :norma/Autofix]]
+    ["tags" {:optional true} [:vector :citena/NonEmptyString]]
+    ["default_placement" {:optional true} [:ref :norma/DefaultPlacement]]
+    ["description" {:optional true} :citena/NonEmptyString]
+    ["provenance_ref" {:optional true} :citena/NonEmptyString]
+    ["traces_to" {:optional true} [:ref :norma/TracesTo]]
+    ["fragment" [:map-of :citena/NonEmptyString :any]]]
 
-   :skill/EffectiveRuleEntry
+   :norma/CheckFragments
    [:map {:closed true}
-    [:target [:ref :skill/LinterTarget]]
-    [:rule :citena/NonEmptyString]
-    [:enforced :boolean]
-    [:severity {:optional true} [:ref :skill/EnforcementSeverity]]
-    [:scope {:optional true} [:ref :skill/CheckScope]]
-    [:reason {:optional true} :string]]
+    ["schema_version" [:ref :norma/SchemaVersion]]
+    ["catalog_id" {:optional true} :citena/NonEmptyString]
+    ["provenance_ref" {:optional true} :citena/NonEmptyString]
+    ["traces_to" {:optional true} [:ref :norma/TracesTo]]
+    ["checks" [:vector [:ref :norma/DeterministicCheck]]]]
 
-   :skill/EffectiveEnforcement
+   :norma/BucketEnforcementEntry
    [:map {:closed true}
-    [:schema_version [:= 1]]
-    [:generated_at {:optional true} [:ref :citena/Iso8601]]
-    [:source {:optional true} :citena/NonEmptyString]
-    [:rules [:vector [:ref :skill/EffectiveRuleEntry]]]]
+    ["rule_id" [:ref :norma/RuleId]]
+    ["stage" [:ref :norma/AliasKey]]
+    ["tool" [:ref :norma/AliasKey]]
+    ["mode" [:ref :norma/EnforcementMode]]
+    ["wiring_status" [:ref :norma/WiringStatus]]
+    ["fail_policy" [:ref :norma/FailPolicy]]
+    ["enforcement_strength" [:ref :norma/EnforcementStrength]]
+    ["capability_gaps" [:vector [:ref :norma/CapabilityGap]]]
+    ["bypass_surfaces" [:vector :citena/NonEmptyString]]]
 
-   :skill/AblationMetrics
+   :norma/TargetEnforcementBuckets
    [:map {:closed true}
-    [:pass_at_k unit-interval]
-    [:pass_pow_k unit-interval]]
+    ["in_loop" [:vector [:ref :norma/BucketEnforcementEntry]]]
+    ["local_vcs" [:vector [:ref :norma/BucketEnforcementEntry]]]
+    ["nix_check" [:vector [:ref :norma/BucketEnforcementEntry]]]
+    ["forge_gate" [:vector [:ref :norma/BucketEnforcementEntry]]]
+    ["periodic" [:vector [:ref :norma/BucketEnforcementEntry]]]]
 
-   :skill/AblationDetails
+   :norma/RuleSummaryEntry
    [:map {:closed true}
-    [:profile :citena/NonEmptyString]
-    [:model_id :citena/NonEmptyString]
-    [:trials_k [:int {:min 1}]]
-    [:with_skill [:ref :skill/AblationMetrics]]
-    [:without_skill [:ref :skill/AblationMetrics]]
-    [:token_delta :int]
-    [:grader_kind [:ref :skill/GraderKind]]]})
+    ["highest_strength" [:ref :norma/EnforcementStrength]]
+    ["enforced_buckets" [:vector [:ref :norma/EnforcementBucket]]]
+    ["wiring_status" [:ref :norma/WiringStatus]]
+    ["fail_policy" [:ref :norma/FailPolicy]]
+    ["has_non_bypassable_anchor" :boolean]
+    ["capability_gaps" [:vector [:ref :norma/CapabilityGap]]]
+    ["bypass_surfaces" [:vector :citena/NonEmptyString]]
+    ["provenance_ref" {:optional true} :citena/NonEmptyString]
+    ["traces_to" {:optional true} [:ref :norma/TracesTo]]]
+
+   :norma/EffectiveEnforcement
+   [:map {:closed true}
+    ["schema_version" [:ref :norma/SchemaVersion]]
+    ["provenance_ref" {:optional true} :citena/NonEmptyString]
+    ["traces_to" {:optional true} [:ref :norma/TracesTo]]
+    ["targets" [:map-of [:ref :norma/AliasKey] [:ref :norma/TargetEnforcementBuckets]]]
+    ["rule_summary" [:map-of [:ref :norma/RuleId] [:ref :norma/RuleSummaryEntry]]]
+    ["capability_gaps" [:vector [:ref :norma/CapabilityGap]]]
+    ["bypass_surfaces" [:vector :citena/NonEmptyString]]]})
+
+(def ^:private skill-definitions
+  (merge
+   {:skill/LinterTool (into [:enum] builtin-tools)
+    :skill/RuleId rule-id-schema
+    :skill/AliasKey alias-key-schema
+    :skill/CanonicalToolId canonical-tool-id-schema
+    :skill/FidelityMode [:enum :full :cue :omit]
+    :skill/SkillProjection [:enum :omit :rule_name :agent_reason]
+    :skill/DeterministicCheckKind [:enum :linter_rule :ast_pattern :command_guard :custom]
+    :skill/Determinism [:enum :deterministic :bounded_nondeterministic :probabilistic]
+    :skill/CostClass [:enum :instant :fast :medium :slow]
+    :skill/CheckScope [:enum :file :changed_files :package :repo]
+    :skill/Autofix [:enum :safe :unsafe :none]
+    :skill/EnforcementMode [:enum :error :warn :advisory :off]
+    :skill/OnCapabilityGap [:enum :fail :fallback_downstream :fallback_sibling_surface
+                            :degrade_to_advisory :degrade_to_prose_with_exception]
+    :skill/GraderKind [:enum :deterministic :rubric :human :hybrid]
+    :skill/AblationPolicy [:enum :warn :strict :off]
+
+    :skill/DefaultPlacement
+    [:map {:closed true}
+     [:stages {:optional true} [:vector {:min 1} :citena/NonEmptyString]]
+     [:mode {:optional true} [:ref :skill/EnforcementMode]]
+     [:max_vetoes {:optional true} [:int {:min 1}]]
+     [:on_capability_gap {:optional true} [:ref :skill/OnCapabilityGap]]]
+
+    :skill/ProfileModes
+    [:map-of :citena/NonEmptyString [:ref :skill/FidelityMode]]
+
+    :skill/Frontmatter
+    [:map {:closed true}
+     [:name :citena/NonEmptyString]
+     [:description :citena/NonEmptyString]
+     [:tags {:optional true} [:vector :citena/NonEmptyString]]
+     [:applies_to {:optional true} [:vector :citena/NonEmptyString]]]
+
+    :skill/ProfileDef
+    [:map {:closed true}
+     [:description {:optional true} :string]
+     [:default_mode {:optional true} [:ref :skill/FidelityMode]]
+     [:model_tier {:optional true} :citena/NonEmptyString]]
+
+    :skill/ProfileDefs
+    [:map-of :citena/NonEmptyString [:ref :skill/ProfileDef]]
+
+    :skill/SkillManifest
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:frontmatter [:ref :skill/Frontmatter]]
+     [:profile_defs [:ref :skill/ProfileDefs]]
+     [:id {:optional true} :citena/NonEmptyString]
+     [:title {:optional true} :citena/NonEmptyString]
+     [:description {:optional true} :string]
+     [:tags {:optional true} [:vector :citena/NonEmptyString]]
+     [:citations {:optional true} [:vector [:ref :citena/IrCitation]]]
+     [:extensions {:optional true} [:map]]
+     [:nodes [:vector [:ref :skill/SkillNode]]]]
+
+    :skill/AblationMetrics
+    [:map {:closed true}
+     [:pass_at_k unit-interval]
+     [:pass_pow_k unit-interval]]
+
+    :skill/AblationDetails
+    [:map {:closed true}
+     [:profile :citena/NonEmptyString]
+     [:model_id :citena/NonEmptyString]
+     [:trials_k [:int {:min 1}]]
+     [:with_skill [:ref :skill/AblationMetrics]]
+     [:without_skill [:ref :skill/AblationMetrics]]
+     [:token_delta :int]
+     [:grader_kind [:ref :skill/GraderKind]]]}
+   builtin-tool-fragment-definitions
+   linter-rule-node-definitions
+   ir-node-schemas
+   norma-wire-definitions))
 
 (def default-export-roots
-  "Maps exported schema base names to their root Malli registry schema key."
+  "Maps exported skill-owned schema base names to their root Malli registry
+  schema key."
   {"ablation-details" :skill/AblationDetails
-   "check-fragments" :skill/CheckFragments
-   "effective-enforcement" :skill/EffectiveEnforcement
    "linter-rule" :skill/LinterRuleNode
    "skill" :skill/SkillManifest})
 
@@ -290,12 +403,12 @@
 
 (defn build-registry
   "Builds the merged Malli schema registry combining `citena.schema/base-registry`
-  with all `agent-skills-citena` schemas.
+  with all `agent-skills-citena` and `norma` v`1.0` wire schemas.
 
   Options:
-  - `:extra-linter-targets` — optional map of `{target-keyword fragment-schema}`
-    extending `:skill/LinterTarget` and `:skill/LinterRuleNode` with additional
-    typed linter targets."
+  - `:extra-linter-targets` — optional map of `{tool-keyword fragment-schema}`
+    extending `:skill/LinterTool` and `:skill/LinterRuleNode` with additional
+    typed tools."
   ([]
    (build-registry {}))
   ([{:keys [extra-linter-targets]}]
@@ -303,31 +416,30 @@
      (if (empty? extra-linter-targets)
        base
        (let [extra-keys (sort-by name (keys extra-linter-targets))
-             target-enum (into (:skill/LinterTarget base) extra-keys)
+             tool-enum (into (:skill/LinterTool base) extra-keys)
              extra-node-defs
              (into {}
-                   (map (fn [target-kw]
-                          (let [def-key (keyword "skill.ext" (str (name target-kw) "-linter-rule"))
-                                frag-schema (get extra-linter-targets target-kw)]
-                            [def-key (linter-rule-node-schema target-kw frag-schema)])))
+                   (map (fn [tool-kw]
+                          (let [def-key (keyword "skill.ext" (str (name tool-kw) "-linter-rule"))
+                                frag-schema (get extra-linter-targets tool-kw)]
+                            [def-key (linter-rule-node-schema tool-kw frag-schema)])))
                    extra-keys)
              extended-multi
              (into (:skill/LinterRuleNode base)
-                   (map (fn [target-kw]
-                          [target-kw [:ref (keyword "skill.ext" (str (name target-kw) "-linter-rule"))]]))
+                   (map (fn [tool-kw]
+                          [tool-kw [:ref (keyword "skill.ext" (str (name tool-kw) "-linter-rule"))]]))
                    extra-keys)]
          (merge base
                 extra-node-defs
-                {:skill/LinterTarget target-enum
+                {:skill/LinterTool tool-enum
                  :skill/LinterRuleNode extended-multi}))))))
 
 (defn strip-envelope
-  "Separates the outer `skill.yaml` envelope (`:frontmatter`, `:profile_defs`,
-  `:hook_triggers`) from the standard `citena` IR document before calling
-  `citena.api`."
+  "Separates the outer `skill.yaml` envelope (`:frontmatter`, `:profile_defs`)
+  from the standard `citena` IR document before calling `citena.api`."
   [manifest]
-  {:envelope (select-keys manifest [:frontmatter :profile_defs :hook_triggers])
-   :ir (dissoc manifest :frontmatter :profile_defs :hook_triggers)})
+  {:envelope (select-keys manifest [:frontmatter :profile_defs])
+   :ir (dissoc manifest :frontmatter :profile_defs)})
 
 (defn decode
   "Decodes parsed YAML/JSON data `value` against `schema-key` using
@@ -405,6 +517,48 @@
            (result/errors inv-errs)
            res))))))
 
+(defn- stringify-keys-and-enums
+  [v]
+  (cond
+    (map? v)
+    (into (sorted-map)
+          (map (fn [[k val]] [(if (keyword? k) (name k) (str k))
+                              (stringify-keys-and-enums val)]))
+          v)
+
+    (sequential? v)
+    (mapv stringify-keys-and-enums v)
+
+    (keyword? v)
+    (name v)
+
+    :else v))
+
+(defn validate-norma-effective-enforcement
+  "Validates a parsed `norma` v`1.0` `effective-enforcement.yaml` document
+  strictly fail-closed against `:norma/EffectiveEnforcement` (rejecting v1
+  `rules[]` documents, flat maps, unknown keys, and non-`\"1.0\"` versions)."
+  ([doc]
+   (validate-norma-effective-enforcement doc {}))
+  ([doc opts]
+   (if-not (map? doc)
+     (result/err :schema/invalid
+                 "Effective enforcement document must be a norma v1.0 YAML/JSON mapping")
+     (let [stringified (stringify-keys-and-enums doc)]
+       (validate :norma/EffectiveEnforcement stringified opts)))))
+
+(defn validate-norma-check-fragments
+  "Validates a `norma` v`1.0` `check-fragments.yaml` document strictly against
+  `:norma/CheckFragments`."
+  ([doc]
+   (validate-norma-check-fragments doc {}))
+  ([doc opts]
+   (if-not (map? doc)
+     (result/err :schema/invalid
+                 "Check fragments document must be a norma v1.0 YAML/JSON mapping")
+     (let [stringified (stringify-keys-and-enums doc)]
+       (validate :norma/CheckFragments stringified opts)))))
+
 (defn export-json-schemas
   "Exports canonical offline Draft 2020-12 JSON Schemas for
   `agent-skills-citena` as a sorted map of
@@ -423,17 +577,17 @@
                                          :exports pairs}))))
 
 (defn write-json-schemas!
-  "Thin effectful shell writing exported Draft 2020-12 JSON Schemas into
-  `out-dir`."
+  "Thin effectful shell atomically writing exported Draft 2020-12 JSON Schemas
+  into `out-dir` via `citena.shell.fs/write-outputs-atomically!`."
   ([out-dir]
    (write-json-schemas! out-dir {}))
   ([out-dir opts]
-   (let [dir (io/file out-dir)
-         schemas (export-json-schemas opts)]
-     (.mkdirs dir)
-     (doseq [[filename content] schemas]
-       (spit (io/file dir filename) content))
-     (vec (keys schemas)))))
+   (let [schemas (export-json-schemas opts)
+         wr (citena-fs/write-outputs-atomically! out-dir schemas)]
+     (if (result/ok? wr)
+       (vec (keys schemas))
+       (throw (ex-info (or (-> wr :errors first :message) "Failed to write schemas")
+                       {:errors (:errors wr)}))))))
 
 (defn -main
   "CLI helper supporting `export <out-dir>` for offline schema generation and

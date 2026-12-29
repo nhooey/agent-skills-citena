@@ -38,6 +38,13 @@
           header
           (str header "\n" body)))))))
 
+(defn- format-tier-document
+  [tier-name body]
+  (let [header (str "<!-- tier: " tier-name " -->\n")]
+    (if (or (nil? body) (string/blank? body))
+      header
+      (str header "\n" body))))
+
 (defn- scrub-text
   [text resolved-ctx show-private]
   (if (or show-private (nil? text) (string/blank? text))
@@ -59,7 +66,7 @@
 
 (defn- check-profile-linter-divergence
   "Rejects unscoped profile-conditional `linter_rule` divergence when building
-  `:all-profiles` with a shared `linters/` directory."
+  `:all-profiles` with a shared `linters/check-fragments.yaml`."
   [ir-doc profile-defs enforcement]
   (let [ai-profiles (profiles/ordered-profile-names profile-defs)
         enf (profiles/normalize-enforcement enforcement)
@@ -106,7 +113,7 @@
                     (map? (:skill project)) (:skill project)
                     (string? (:skill-yaml project)) nil
                     (and (map? project) (contains? project :frontmatter))
-                    (select-keys project [:schema_version :frontmatter :profile_defs :hook_triggers
+                    (select-keys project [:schema_version :frontmatter :profile_defs
                                           :id :title :description :tags :citations :extensions :nodes])
                     :else nil)
         skill-res (cond
@@ -120,10 +127,8 @@
     (result/map-ok
      skill-res
      (fn [manifest]
-       (let [citena-extras (select-keys project [:defaults :sources :citations
-                                                 :ledgers :synth-lock :watch])]
-         {:manifest manifest
-          :citena-base citena-extras})))))
+       {:manifest (schema/decode :skill/SkillManifest manifest opts)
+        :citena-base (select-keys project [:defaults :sources :citations :ledgers :synth-lock :watch])}))))
 
 (defn- extra-schema-opts
   [opts]
@@ -137,21 +142,25 @@
                 (:extra-linter-targets opts))}
     {}))
 
+(defn- validate-enforcement-opt
+  [enforcement]
+  (if (nil? enforcement)
+    (result/ok nil)
+    (schema/validate-norma-effective-enforcement enforcement)))
+
 (defn- build-citena-opts
   [opts leaf-handlers]
-  (medley/assoc-some {:leaf-handlers leaf-handlers
-                      :extension-keys schema/skill-extension-keys
-                      :show-private (true? (:show-private opts))}
-                     :source-store (:source-store opts)
-                     :excerpts (:excerpts opts)
-                     :known-refs (:known-refs opts)
-                     :ledger-detail-schemas (or (:ledger-detail-schemas opts)
-                                                schema/ledger-detail-schemas)
-                     :as-of (:as-of opts)
-                     :parsers (:parsers opts)
-                     :require-synth? (if (contains? opts :require-synth?)
-                                       (boolean (:require-synth? opts))
-                                       true)))
+  (let [show-private (true? (:show-private opts))
+        require-synth? (if (contains? opts :require-synth?)
+                         (boolean (:require-synth? opts))
+                         true)]
+    (medley/assoc-some
+     {:leaf-handlers leaf-handlers
+      :extension-keys schema/skill-extension-keys
+      :show-private show-private
+      :require-synth? require-synth?}
+     :source-store (:source-store opts)
+     :parsers (:parsers opts))))
 
 (defn- render-handbook
   [citena-base ir-doc base-citena-opts show-private]
@@ -187,7 +196,7 @@
                           primary-transform (fn [md resolved-ctx]
                                               (let [scrubbed (scrub-text md resolved-ctx show-private)]
                                                 (:value (prepend-frontmatter frontmatter scrubbed fm-opts))))
-                          projectors (cond-> [(linters/make-projector {:precomputed-files linter-files})]
+                          projectors (cond-> [(fn [_ctx] linter-files)]
                                        (not (false? (:emit-handbook? opts)))
                                        (conj (fn [_ctx] {handbook-path handbook-md})))]
                     built (citena/build (assoc citena-base :ir prepassed-ir)
@@ -210,6 +219,12 @@
                       files)]
         (result/ok (into (sorted-map) updated))))))
 
+(defn- primary-profile-for
+  [ai-profiles]
+  (if (some #{profiles/primary-tier-name} ai-profiles)
+    profiles/primary-tier-name
+    (last ai-profiles)))
+
 (defn- emit-all-profiles
   [{:keys [citena-base ir envelope profile-defs matrix linter-files
            handbook-md base-citena-opts emit-cfg opts]}]
@@ -219,12 +234,14 @@
         provenance-path (or (:provenance-path opts) (:provenance_filename emit-cfg) "provenance.yaml")
         handbook-path (or (:handbook-path opts) (:handbook_filename emit-cfg) "handbook.md")
         frontmatter (:frontmatter envelope)
-        ai-profiles (profiles/ordered-profile-names profile-defs)]
+        ai-profiles (profiles/ordered-profile-names profile-defs)
+        primary-profile (primary-profile-for ai-profiles)]
     (result/let-ok [_ (check-profile-linter-divergence ir profile-defs (:enforcement opts))
                     profile-entries
                     (result/collect
                      (map (fn [pname]
-                            (let [fm-opts (when (true? (:include-profile-metadata? opts))
+                            (let [primary? (= pname primary-profile)
+                                  fm-opts (when (and primary? (true? (:include-profile-metadata? opts)))
                                             {:profile-metadata pname})]
                               (result/let-ok [prepassed (profiles/apply-cue-prepass
                                                          ir pname
@@ -242,12 +259,17 @@
                                                                      :enforcement (:enforcement opts)}))
                                               :let [raw-md (emit-md/render composed (select-keys base-citena-opts [:parsers]))
                                                     scrubbed (scrub-text raw-md composed show-private)]
-                                              final-md (prepend-frontmatter frontmatter scrubbed fm-opts)]
-                                (result/ok [(str "profiles/" pname "/" skill-filename) final-md]))))
+                                              final-md (if primary?
+                                                         (prepend-frontmatter frontmatter scrubbed fm-opts)
+                                                         (result/ok (format-tier-document pname scrubbed)))]
+                                (result/ok [(if primary?
+                                              skill-filename
+                                              (str "model-tiers/" pname ".md"))
+                                            final-md]))))
                           ai-profiles))
                     :let [profile-files (into (sorted-map) profile-entries)
                           projectors (cond-> [(fn [_ctx] profile-files)
-                                              (linters/make-projector {:precomputed-files linter-files})]
+                                              (fn [_ctx] linter-files)]
                                        (not (false? (:emit-handbook? opts)))
                                        (conj (fn [_ctx] {handbook-path handbook-md})))]
                     built (citena/build (assoc citena-base :ir ir)
@@ -271,16 +293,17 @@
   deterministic sorted map `{relative-path -> utf8-content}`.
 
   Options:
-  - `:profile` — single profile name to emit (e.g. `\"frontier\"`, `\"small\"`,
-    `\"legacy\"`, or `\"complete\"`).
-  - `:all-profiles` — when true, emits `profiles/<p>/SKILL.md` for every
-    configured AI profile plus shared `provenance.yaml`, matrix `rationale.md`,
-    `handbook.md`, and `linters/*`.
-  - `:enforcement` — optional flat `{rule-id -> effective-mode}` map or
-    `:skill/EffectiveEnforcement` document.
-  - `:extra-linter-targets` — optional map of custom linter targets.
+  - `:profile` — single profile name to emit (e.g. `\"frontier\"`,
+    `\"standard\"`, `\"compact\"`, or `\"complete\"`).
+  - `:all-profiles` — when true, emits `SKILL.md` (`frontier`) plus
+    `model-tiers/<tier>.md` (with `<!-- tier: <tier> -->` headers) alongside
+    shared `provenance.yaml`, matrix `rationale.md`, `handbook.md`, and
+    `linters/check-fragments.yaml`.
+  - `:enforcement` — optional validated `norma` v`1.0`
+    `effective-enforcement.yaml` map.
+  - `:extra-linter-targets` — optional map of custom tool fragment schemas.
   - `:include-profile-metadata?` — when true, includes `profile: <name>` in
-    YAML frontmatter (default `false`).
+    `SKILL.md` YAML frontmatter (default `false`).
   - `:show-private` — disable `citena.privacy` redaction when true (default
     `false`).
   - `:require-synth?` — fail on missing synthesis lock entries when true
@@ -292,23 +315,27 @@
          schema-opts (extra-schema-opts opts)]
      (result/let-ok [{:keys [manifest citena-base]} (normalize-project-input project schema-opts)
                      valid-manifest (schema/validate :skill/SkillManifest manifest schema-opts)
-                     :let [{:keys [envelope ir]} (schema/strip-envelope valid-manifest)
+                     valid-enf (validate-enforcement-opt (:enforcement opts))
+                     :let [eff-opts (assoc opts :enforcement valid-enf)
+                           {:keys [envelope ir]} (schema/strip-envelope valid-manifest)
                            profile-defs (profiles/normalize-profile-defs (:profile_defs envelope))
-                           leaf-handlers (linters/leaf-handlers opts)
-                           base-citena-opts (build-citena-opts opts leaf-handlers)]
-                     _ (linters/validate-linter-rules ir opts)
-                     _ (linters/validate-hook-triggers (:hook_triggers envelope) opts)
+                           leaf-handlers (linters/leaf-handlers eff-opts)
+                           base-citena-opts (build-citena-opts eff-opts leaf-handlers)]
+                     _ (linters/validate-linter-rules ir eff-opts)
                      matrix (profiles/profile-coverage-matrix ir {:profile-defs profile-defs
-                                                                  :enforcement (:enforcement opts)})
-                     :let [active-rules (linters/extract-active-linter-rules ir)]
-                     linter-files (linters/emit-target-files
+                                                                  :enforcement valid-enf})
+                     :let [active-rules (linters/extract-active-linter-rules ir)
+                           provenance-path (or (:provenance-path eff-opts)
+                                               (:provenance_filename emit-cfg)
+                                               "provenance.yaml")]
+                     linter-files (linters/emit-linter-files
                                    active-rules
-                                   (assoc opts
+                                   (assoc eff-opts
                                           :skill-name (get-in envelope [:frontmatter :name])
-                                          :hook-triggers (:hook_triggers envelope)))
-                     handbook-md (if (false? (:emit-handbook? opts))
+                                          :provenance-ref provenance-path))
+                     handbook-md (if (false? (:emit-handbook? eff-opts))
                                    (result/ok nil)
-                                   (render-handbook citena-base ir base-citena-opts (true? (:show-private opts))))]
+                                   (render-handbook citena-base ir base-citena-opts (true? (:show-private eff-opts))))]
        (let [shared {:citena-base citena-base
                      :ir ir
                      :envelope envelope
@@ -318,11 +345,12 @@
                      :handbook-md handbook-md
                      :base-citena-opts base-citena-opts
                      :emit-cfg emit-cfg
-                     :opts opts}]
-         (if (true? (:all-profiles opts))
+                     :opts eff-opts}]
+         (if (true? (:all-profiles eff-opts))
            (emit-all-profiles shared)
-           (let [requested-profile (or (:profile opts)
-                                       (first (profiles/ordered-profile-names profile-defs)))]
+           (let [ai-profiles (profiles/ordered-profile-names profile-defs)
+                 requested-profile (or (:profile eff-opts)
+                                       (primary-profile-for ai-profiles))]
              (result/bind
               (profiles/validate-profile-name requested-profile profile-defs)
               (fn [pname]

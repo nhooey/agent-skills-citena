@@ -1,16 +1,18 @@
 (ns agent-skills-citena.verify
   "Pure skill verification coordinator composing `citena.api/verify`,
-  `citena.api/drift`, `citena.api/pairs`, and `agent-skills-citena.ablation`.
+  `citena.api/drift`, `citena.api/pairs`, `agent-skills-citena.profiles`, and
+  `agent-skills-citena.ablation`.
 
   Strips the `skill.yaml` outer envelope, plugs skill extension keys and
   `linter_rule` leaf validation into `citena.api`, merges `ablation` and
   optional `:linter-check-fn` diagnostics into one structured `citena.result`
   report, enriches reviewer `pairs` with skill fidelity and dual-audience
   reasons, and adapts offline `--source TREE` overrides into `citena.api`'s
-  `:source-store` seam with zero network access."
+  `:source-store` seam via `citena.shell.sources`."
   (:require
    [agent-skills-citena.ablation :as ablation]
    [agent-skills-citena.defaults :as defaults]
+   [agent-skills-citena.profiles :as profiles]
    [agent-skills-citena.schema :as schema]
    [cheshire.core :as json]
    [citena.api :as citena-api]
@@ -18,20 +20,21 @@
    [citena.ir :as ir]
    [citena.privacy :as privacy]
    [citena.result :as result]
+   [citena.shell.sources :as shell-sources]
    [citena.yaml :as yaml]
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
    (java.io File)
-   (java.nio.file Files LinkOption Path)))
+   (java.nio.file Path)))
 
 (def ^:private linter-rule-citena-leaf-schema
   "Self-contained Malli schema for `:linter_rule` leaves registered with
-  `citena.ir` (full target-specific closed validation runs via
+  `citena.ir` (full tool-specific closed validation runs via
   `agent-skills-citena.schema/validate`)."
   [:map {:closed false}
-   [:target :keyword]
-   [:rule :citena/NonEmptyString]
+   [:tool :keyword]
+   [:rule_id :citena/NonEmptyString]
    [:fragment [:map]]])
 
 (def skill-leaf-handlers
@@ -56,22 +59,12 @@
           (get tree (str "./" norm))
           (get tree (str "/" norm))))))
 
-(defn- read-contained-file
-  [^Path root-path rel-path]
-  (let [norm-root (.normalize (.toAbsolutePath root-path))]
-    (cond
-      (Files/isRegularFile norm-root (make-array LinkOption 0))
-      (Files/readAllBytes norm-root)
-
-      (and (Files/isDirectory norm-root (make-array LinkOption 0))
-           (string? rel-path)
-           (pos? (count rel-path)))
-      (let [candidate (.normalize (.resolve norm-root ^String (normalize-rel-path rel-path)))]
-        (when (and (.startsWith candidate norm-root)
-                   (Files/isRegularFile candidate (make-array LinkOption 0)))
-          (Files/readAllBytes candidate)))
-
-      :else nil)))
+(defn- read-root-via-shell-sources
+  [root-path source-id rel-path]
+  (let [opened (shell-sources/open-source-store {source-id (str root-path)})]
+    (when (result/ok? opened)
+      ((:source-store (:value opened))
+       {:source-id source-id :path rel-path :overlay nil}))))
 
 (defn- resolve-source-entry
   [spec source-id rel-path overlay]
@@ -80,8 +73,8 @@
     (string? spec) spec
     (bytes? spec) spec
     (map? spec) (lookup-in-memory-tree spec rel-path)
-    (instance? File spec) (read-contained-file (.toPath ^File spec) rel-path)
-    (instance? Path spec) (read-contained-file ^Path spec rel-path)
+    (instance? File spec) (read-root-via-shell-sources (.toPath ^File spec) source-id rel-path)
+    (instance? Path spec) (read-root-via-shell-sources ^Path spec source-id rel-path)
 
     (ifn? spec)
     (spec {:source-id source-id
@@ -93,18 +86,9 @@
 (defn make-source-store
   "Adapts an offline `--source TREE` override specification into the canonical
   1-arg `(fn [{:keys [source-id path overlay]}] bytes-or-str-or-nil)`
-  `:source-store` seam expected by `citena.api`, with zero network access.
-
-  Supported `source-spec` forms:
-  - `nil` — returns `nil`.
-  - `{source-id entry}` map where each `entry` may be:
-    - an in-memory `{rel-path utf8-str-or-bytes}` map,
-    - a direct UTF-8 `String` or `byte[]` snapshot,
-    - a 1-arg `(fn [{:keys [source-id path overlay]}])` lookup function,
-    - a local `java.io.File` or `java.nio.file.Path` directory/file root
-      (checked with path-traversal containment).
-  - A 1-arg `(fn [{:keys [source-id path overlay]}])` lookup function passed
-    directly."
+  `:source-store` seam expected by `citena.api`, delegating filesystem reads
+  to `citena.shell.sources/open-source-store` for strict `real-path` symlink
+  containment and `max_file_bytes` enforcement."
   [source-spec]
   (cond
     (nil? source-spec) nil
@@ -169,9 +153,10 @@
 
 (defn normalize-raw-files
   "Lowers an optional `:raw-files` `{relative-path utf8-string-or-bytes}` map
-  (such as the output of `citena.shell.fs/read-project-dir`) into canonical
-  parsed project keys (`:skill`, `:sources`, `:citations`, `:watch`,
-  `:synth-lock`, `:ledgers`) and removes `:raw-files`."
+  into canonical parsed project keys (`:skill`, `:sources`, `:citations`,
+  `:watch`, `:synth-lock`, `:ledgers`) using strict `.yaml` manifest filenames
+  (`skill.yaml`, `sources.yaml`, `citations.yaml`, `watch.yaml`,
+  `synth.lock.yaml`, `ledger.yaml`, `ledgers/*.yaml`)."
   [project]
   (if-not (and (map? project) (some? (:raw-files project)))
     (result/ok project)
@@ -180,40 +165,31 @@
         (result/err :frontend/invalid-raw-files
                     "raw-files must be a map of {relative-path content}"
                     [:raw-files])
-        (let [[skill-path skill-raw]
-              (when (and (nil? (:skill project)) (nil? (:skill-yaml project)))
-                (manifests/find-first-file raw-files ["skill.yaml" "skill.yml" "skill.json"]))
-              [src-path src-raw]
-              (when (nil? (:sources project))
-                (manifests/find-first-file raw-files ["sources.yaml"]))
-              [cit-path cit-raw]
-              (when (nil? (:citations project))
-                (manifests/find-first-file raw-files ["citations.yaml"]))
-              [watch-path watch-raw]
-              (when (nil? (:watch project))
-                (manifests/find-first-file raw-files ["watch.yaml"]))
-              [lock-path lock-raw]
-              (when (nil? (:synth-lock project))
-                (manifests/find-first-file raw-files ["synth.lock.yaml" "synth.lock.json"]))
+        (let [skill-raw (when (and (nil? (:skill project)) (nil? (:skill-yaml project)))
+                          (get raw-files "skill.yaml"))
+              src-raw (when (nil? (:sources project))
+                        (get raw-files "sources.yaml"))
+              cit-raw (when (nil? (:citations project))
+                        (get raw-files "citations.yaml"))
+              watch-raw (when (nil? (:watch project))
+                          (get raw-files "watch.yaml"))
+              lock-raw (when (nil? (:synth-lock project))
+                         (get raw-files "synth.lock.yaml"))
               ledger-entries (collect-raw-ledger-entries raw-files)]
           (result/let-ok [[parsed-skill parsed-src parsed-cit parsed-watch parsed-lock parsed-ledgers]
                           (result/collect
-                           [(cond
-                              (nil? skill-path) (result/ok nil)
-                              (string/ends-with? (string/lower-case skill-path) ".json")
-                              (result/bind (manifests/decode-file-content skill-raw [:skill])
-                                           #(manifests/parse-json-string % [:skill]))
-                              :else
-                              (manifests/parse-yaml-file skill-path skill-raw))
-                            (if src-path
-                              (manifests/parse-yaml-file src-path src-raw)
+                           [(if (some? skill-raw)
+                              (manifests/parse-yaml-file "skill.yaml" skill-raw)
                               (result/ok nil))
-                            (if cit-path
-                              (manifests/parse-yaml-file cit-path cit-raw)
+                            (if (some? src-raw)
+                              (manifests/parse-yaml-file "sources.yaml" src-raw)
                               (result/ok nil))
-                            (if watch-path
+                            (if (some? cit-raw)
+                              (manifests/parse-yaml-file "citations.yaml" cit-raw)
+                              (result/ok nil))
+                            (if (some? watch-raw)
                               (result/bind
-                               (manifests/parse-yaml-file watch-path watch-raw)
+                               (manifests/parse-yaml-file "watch.yaml" watch-raw)
                                (fn [v]
                                  (if (nil? v)
                                    (result/err :schema/invalid
@@ -221,8 +197,8 @@
                                                [:watch])
                                    (result/ok v))))
                               (result/ok nil))
-                            (if lock-path
-                              (manifests/parse-yaml-file lock-path lock-raw)
+                            (if (some? lock-raw)
+                              (manifests/parse-yaml-file "synth.lock.yaml" lock-raw)
                               (result/ok nil))
                             (result/collect
                              (map (fn [[lp lraw]]
@@ -279,7 +255,7 @@
                                 :strict-ablation? :min-trials-k :min-pass-pow-k-lift
                                 :max-token-delta :max-age-days :profile :expected-profile
                                 :linter-check-fn :ablation-ledger :ablation-ledgers
-                                :extra-linter-targets :config)
+                                :extra-linter-targets :config :enforcement)
                         (assoc :extension-keys ext-keys
                                :leaf-handlers leaf-handlers
                                :ledger-detail-schemas detail-schemas
@@ -316,29 +292,25 @@
                           linter-entries)]
     (if (seq schema-errs)
       (result/errors schema-errs)
-      (let [by-target-rule (group-by (fn [{:keys [node]}]
-                                       [(:target node) (:rule node)])
-                                     linter-entries)
+      (let [by-rule-id (group-by (comp :rule_id :node) linter-entries)
             builtin-conflicts
             (into []
-                  (keep (fn [[[target rule] entries]]
+                  (keep (fn [[rule-id entries]]
                           (when (> (count entries) 1)
-                            (let [fragments (distinct (map (comp :fragment :node) entries))
-                                  conflict? (> (count fragments) 1)]
+                            (let [shapes (distinct (map #(select-keys (:node %) [:tool :fragment]) entries))
+                                  conflict? (> (count shapes) 1)]
                               {:code (if conflict?
                                        :linter/conflicting-rule
                                        :linter/duplicate-rule)
                                :severity (if conflict? :error :warning)
-                               :target target
-                               :rule rule
+                               :tool (:tool (:node (first entries)))
+                               :rule_id rule-id
                                :node_ids (mapv (comp :id :node) entries)
                                :message (if conflict?
-                                          (str "Conflicting linter_rule fragments for "
-                                               (name target) "/" rule)
-                                          (str "Duplicate linter_rule declarations for "
-                                               (name target) "/" rule))
+                                          (str "Conflicting linter_rule fragments for " rule-id)
+                                          (str "Duplicate linter_rule declarations for " rule-id))
                                :path (:path (first entries))}))))
-                  (sort-by (comp (juxt (comp name first) second) key) by-target-rule))
+                  (sort-by key by-rule-id))
             check-fn (:linter-check-fn opts)
             custom-res (if (ifn? check-fn)
                          (let [res (check-fn manifest (mapv :node linter-entries) opts)]
@@ -388,10 +360,10 @@
   "Runs unified offline skill verification composing:
   - `agent-skills-citena.schema` manifest, fidelity-ladder, and `linter_rule` validation
   - `citena.api/verify` (4-state + `:unanchored` drift, `:watch` gaps,
-    `synth.lock.json`, observation ledgers, unused witnesses, policy checks)
+    `synth.lock.yaml`, observation ledgers, unused witnesses, policy checks)
   - `agent-skills-citena.ablation/verify-ablation` (honoring `ablation_policy`:
     `:warn` | `:strict` | `:off` and deterministic `:as-of`)
-  - Optional `:linter-check-fn` hook for Domain 04 linter conflict checks
+  - Optional `:linter-check-fn` hook for linter conflict checks
   - Executable observation parity summary (`observation` leaves, 4-state
     `verification_status`, and unified `release_range`)
 
@@ -438,19 +410,13 @@
              :envelope envelope))))))))
 
 (defn- effective-profile-fidelity
-  [node profile-defs default-fidelity]
+  [node profile-defs enforcement]
   (when (seq profile-defs)
-    (let [node-modes (:profile_modes node)
-          absorbed? (true? (:model_absorbed node))]
+    (let [resolve-opts {:profile-defs profile-defs
+                        :enforcement enforcement}]
       (into (sorted-map)
             (map (fn [pname]
-                   (let [pdef (get profile-defs pname)
-                         mode (cond
-                                (contains? node-modes pname) (get node-modes pname)
-                                absorbed? :omit
-                                (some? (:default_mode pdef)) (:default_mode pdef)
-                                :else default-fidelity)]
-                     [pname mode])))
+                   [pname (profiles/resolve-node-mode node pname resolve-opts)]))
             (sort (keys profile-defs))))))
 
 (defn- index-nodes-by-id
@@ -463,21 +429,21 @@
     {}))
 
 (defn- enrich-pair
-  [pair node profile-defs default-fidelity default-skill-projection]
+  [pair node profile-defs enforcement default-skill-projection]
   (let [citation (nth (:citations node) (:citation_index pair) nil)
         source-excerpt (or (:pinned_text citation)
                            (get-in pair [:span :exact]))
         linter-info (when (= :linter_rule (:kind node))
                       (medley/assoc-some
-                       {:target (:target node)
-                        :rule (:rule node)
+                       {:tool (:tool node)
+                        :rule_id (:rule_id node)
                         :skill_projection (or (:skill_projection node)
                                               default-skill-projection)}
                        :cost_class (:cost_class node)
                        :scope (:scope node)
-                       :autofixable (:autofixable node)))
+                       :autofix (:autofix node)))
         eff-fidelity (when node
-                       (effective-profile-fidelity node profile-defs default-fidelity))
+                       (effective-profile-fidelity node profile-defs enforcement))
         claim (or (:claim pair) (:body node) (:cue node) (:title node))]
     (medley/assoc-some
      pair
@@ -517,7 +483,6 @@
            show-private (true? (:show-private opts))
            node-idx (index-nodes-by-id (or manifest ir))
            profile-defs (:profile_defs envelope)
-           default-fidelity (keyword (get-in cfg [:profiles :default_fidelity] :full))
            default-proj (keyword (get-in cfg [:linter :default_skill_projection] :omit))]
        (result/map-ok
         (citena-api/pairs citena-project citena-opts)
@@ -526,7 +491,7 @@
                                  (enrich-pair p
                                               (get node-idx (:node_id p))
                                               profile-defs
-                                              default-fidelity
+                                              (:enforcement opts)
                                               default-proj))
                                (:pairs raw-pairs-map))
                 redacted (privacy/redact-provenance {:pairs enriched}
@@ -592,3 +557,12 @@
   trailing newline."
   [pairs-report]
   (str (json/generate-string pairs-report {:pretty true}) "\n"))
+
+(defn format-pairs-yaml
+  "Renders a `pairs` report map into deterministic YAML 1.2 with a trailing
+  newline."
+  [pairs-report]
+  (let [res (yaml/emit-string pairs-report)]
+    (if (result/ok? res)
+      (:value res)
+      (format-pairs-json pairs-report))))

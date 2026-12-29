@@ -1,7 +1,7 @@
 schema_version: 1
 frontmatter:
   name: hygiene-linter-pilot
-  description: Linter-heavy pilot exercising Ruff, ShellCheck, and clj-kondo fragment compilation and skill_projection modes.
+  description: Linter-heavy pilot exercising Ruff, ShellCheck, and clj-kondo check-fragments emission and skill_projection modes.
   tags:
     - python
     - shell
@@ -13,18 +13,14 @@ frontmatter:
     - "**/*.clj"
 profile_defs:
   frontier:
-    description: Frontier model profile
+    description: Frontier model tier profile
     default_mode: full
-  small:
-    description: Small model profile
+  standard:
+    description: Standard model tier profile
     default_mode: full
-  legacy:
-    description: Legacy model profile
+  compact:
+    description: Compact model tier profile
     default_mode: full
-hook_triggers:
-  - ruff
-  - shellcheck
-  - clj-kondo
 id: hygiene-linter-pilot
 title: Hygiene Linter Pilot
 nodes:
@@ -34,11 +30,11 @@ nodes:
     children:
       - kind: linter_rule
         id: rule-ruff-b006
-        target: ruff
-        rule: B006
+        tool: ruff
+        rule_id: ruff.b006
         cost_class: fast
         scope: file
-        autofixable: false
+        autofix: none
         tags:
           - python
           - correctness
@@ -47,7 +43,7 @@ nodes:
           - audience: agent
             text: Avoid mutable default arguments in Python functions because defaults are evaluated once at definition time.
           - audience: maintainer
-            text: Enforced mechanically via Ruff B006; omitted from SKILL.md unless enforcement is disabled.
+            text: Enforced mechanically via Ruff B006; omitted from SKILL.md unless enforcement is unverified.
         fragment:
           select:
             - B006
@@ -55,11 +51,11 @@ nodes:
             line-length: 100
       - kind: linter_rule
         id: rule-shellcheck-sc2086
-        target: shellcheck
-        rule: SC2086
+        tool: shellcheck
+        rule_id: shellcheck.sc2086
         cost_class: fast
         scope: file
-        autofixable: false
+        autofix: none
         tags:
           - shell
           - quoting
@@ -71,18 +67,18 @@ nodes:
           enable:
             - quote-safe-variables
           severity: warning
-          shell: bash
+          dialect: bash
   - kind: section
     id: sec-projected
     title: Projected Guidance
     children:
       - kind: linter_rule
         id: rule-ruff-f401
-        target: ruff
-        rule: F401
+        tool: ruff
+        rule_id: ruff.f401
         cost_class: fast
         scope: file
-        autofixable: true
+        autofix: safe
         tags:
           - python
           - imports
@@ -92,11 +88,11 @@ nodes:
             - F401
       - kind: linter_rule
         id: rule-kondo-unused
-        target: clj-kondo
-        rule: unused-binding
+        tool: clj-kondo
+        rule_id: clj-kondo.unused-binding
         cost_class: fast
-        scope: project
-        autofixable: false
+        scope: package
+        autofix: none
         tags:
           - clojure
           - readability

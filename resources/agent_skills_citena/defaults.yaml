@@ -11,7 +11,7 @@ emit:
   schemas_dir: schemas
   skill_filename: SKILL.md
 linter:
-  check_fragments_filename: check-fragments.json
+  check_fragments_filename: check-fragments.yaml
   default_skill_projection: omit
   output_dir: linters
   targets:
@@ -21,24 +21,26 @@ linter:
     - clj-kondo
     - statix
     - golangci-lint
+    - rumdl
+    - ast-grep
+    - command-guard
+    - rubric-bundle
 profiles:
   default_fidelity: full
   definitions:
+    compact:
+      default_mode: full
+      description: Compact model tier profile
     frontier:
       default_mode: full
-      description: Frontier model profile
-    legacy:
+      description: Frontier model tier profile
+    standard:
       default_mode: full
-      description: Legacy model profile
-    small:
-      default_mode: full
-      description: Small model profile
+      description: Standard model tier profile
 schema:
   definitions_path: "#/$defs/"
   draft: https://json-schema.org/draft/2020-12/schema
   exported_schemas:
     - ablation-details
-    - check-fragments
-    - effective-enforcement
     - linter-rule
     - skill

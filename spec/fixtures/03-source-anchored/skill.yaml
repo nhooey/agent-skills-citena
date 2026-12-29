@@ -8,16 +8,14 @@ frontmatter:
     - docs
 profile_defs:
   frontier:
-    description: Frontier model profile
+    description: Frontier model tier profile
     default_mode: full
-  small:
-    description: Small model profile
+  standard:
+    description: Standard model tier profile
     default_mode: full
-  legacy:
-    description: Legacy model profile
+  compact:
+    description: Compact model tier profile
     default_mode: full
-hook_triggers:
-  - statix
 id: source-anchored-pilot
 title: Source Anchored Pilot
 nodes:
@@ -69,11 +67,11 @@ nodes:
         body: Verified flake evaluation behavior across pinned Nix releases starting at 2.18.0.
       - kind: linter_rule
         id: rule-statix-bool
-        target: statix
-        rule: W01
+        tool: statix
+        rule_id: statix.w01
         cost_class: fast
-        scope: workspace
-        autofixable: true
+        scope: repo
+        autofix: safe
         tags:
           - nix
           - hygiene

@@ -9,7 +9,7 @@
   - `0`: success (including `ablation_policy: warn` warnings without
     `--strict-ablation`).
   - `1`: verification failure (drift, `:watch` gap, `linter_rule` conflict,
-    `synth.lock.json` mismatch, or ablation failure under `--strict-ablation`).
+    `synth.lock.yaml` mismatch, or ablation failure under `--strict-ablation`).
   - `2`: CLI usage error, invalid manifest/schema input, or path/symlink
     containment violation.
   - `3`: unexpected I/O or external `synth --cmd` execution failure."
@@ -27,6 +27,7 @@
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
+   [citena.yaml :as yaml]
    [clojure.java.io :as io]
    [clojure.string :as string]
    [medley.core :as medley])
@@ -66,17 +67,18 @@
     :emit/profile-conditional-linter-divergence
     :linters/conflict
     :linters/missing-agent-reason
-    :linters/unknown-target
-    :linters/invalid-hook-trigger
+    :linters/unknown-tool
     :linter/conflicting-rule
     :linter/duplicate-rule})
 
 (defn- corrupt-synth-lock-error?
   [err]
-  (let [path (:path err)
+  (let [head (first (:path err))
         code (:code err)]
-    (and (= :synth-lock (first path))
-         (contains? #{:api/invalid-json :schema/invalid :fs/json-parse-error} code))))
+    (and (or (= :synth-lock head)
+             (= "synth.lock.yaml" head))
+         (or (= "yaml" (when (keyword? code) (namespace code)))
+             (contains? #{:api/invalid-json :schema/invalid :fs/json-parse-error} code)))))
 
 (defn exit-code-for-error
   "Maps a structured `citena.result` error map to exit code `1`, `2`, or `3`."
@@ -105,6 +107,20 @@
   [data]
   (str (hash/canonical-json data) "\n"))
 
+(defn- format-yaml
+  [data]
+  (let [res (yaml/emit-string data)]
+    (if (result/ok? res)
+      (:value res)
+      (format-json data))))
+
+(defn- format-structured
+  [fmt data human-fn]
+  (case fmt
+    "json" (format-json data)
+    "yaml" (format-yaml data)
+    (human-fn data)))
+
 (defn- format-error-code
   [code]
   (cond
@@ -116,9 +132,11 @@
 
 (defn- format-error-output
   [fmt errors]
-  (if (= "json" fmt)
-    {:stdout (format-json {:ok false :errors errors})
-     :stderr ""}
+  (case fmt
+    "json" {:stdout (format-json {:ok false :errors errors})
+            :stderr ""}
+    "yaml" {:stdout (format-yaml {:ok false :errors errors})
+            :stderr ""}
     {:stdout ""
      :stderr (str (string/join
                    "\n"
@@ -146,7 +164,7 @@
 (defn- validate-out-dir-arg
   [out-dir]
   (cond
-    (or (not (string? out-dir)) (string/blank? out-dir))
+    (or (nil? out-dir) (string/blank? out-dir))
     (result/err :cli/invalid-out "Output directory --out must not be blank")
 
     (or (string/includes? out-dir "\u0000")
@@ -173,18 +191,14 @@
         (fs/check-outputs valid-out files)
         (fn [chk]
           {:exit (if (:up-to-date? chk) exit-ok exit-check-failed)
-           :stdout (if (= "json" fmt)
-                     (format-json chk)
-                     (if (:up-to-date? chk) check-ok check-fail))
+           :stdout (format-structured fmt chk (fn [c] (if (:up-to-date? c) check-ok check-fail)))
            :stderr ""}))
        (result->cli-response
         fmt
         (fs/write-outputs-atomically! valid-out files)
         (fn [wr]
           {:exit exit-ok
-           :stdout (if (= "json" fmt)
-                     (format-json wr)
-                     (write-human-fn wr))
+           :stdout (format-structured fmt wr write-human-fn)
            :stderr ""}))))))
 
 (defn- split-cmd-argv
@@ -211,13 +225,13 @@
           [before (into [(subs tok (count "--cmd="))] trimmed-after)])))))
 
 (def ^:private format-opt-spec
-  {:ref "<human|json>"
+  {:ref "<human|yaml|json>"
    :coerce :string
    :default "human"
    :desc "Output format"
-   :validate {:pred #{"human" "json"}
+   :validate {:pred #{"human" "yaml" "json"}
               :ex-msg (fn [{:keys [value]}]
-                        (str "Invalid --format value (expected human or json): " value))}})
+                        (str "Invalid --format value (expected human, yaml, or json): " value))}})
 
 (def ^:private project-base-spec
   {:project {:ref "<dir|file>" :desc "Skill project directory or skill.yaml file (default .)"}
@@ -233,12 +247,10 @@
    :format format-opt-spec})
 
 (def ^:private skill-manifest-candidates
-  ["skill.yaml" "skill.yml" "skill.json"])
+  ["skill.yaml"])
 
 (def ^:private default-ledger-candidates
-  ["ledger.yaml" "ledger.yml" "ledger.json"
-   "ablation.yaml" "ablation.yml" "ablation.json"
-   "ablation-ledger.yaml" "ablation-ledger.yml" "ablation-ledger.json"])
+  ["ledger.yaml" "ablation.yaml" "ablation-ledger.yaml"])
 
 (defn- discover-existing-files
   [dir candidates]
@@ -251,10 +263,7 @@
 
 (defn- read-skill-manifest-file
   [skill-path]
-  (let [lower (string/lower-case (str skill-path))]
-    (if (string/ends-with? lower ".json")
-      (result/map-ok (fs/read-json-file skill-path) #(hash-map :skill %))
-      (result/map-ok (fs/read-utf8-file skill-path) #(hash-map :skill-yaml %)))))
+  (result/map-ok (fs/read-utf8-file skill-path) #(hash-map :skill-yaml %)))
 
 (defn- resolve-skill-target
   [project-arg]
@@ -273,37 +282,24 @@
         (result/ok {:project-dir (str p)
                     :skill-path found})
         (result/err :fs/not-found
-                    (str "No skill.yaml, skill.yml, or skill.json found in " target)))
+                    (str "No skill.yaml found in " target)))
 
       :else
       (result/err :fs/not-found (str "Unsupported skill project path: " target)))))
 
 (defn- load-enforcement-file
+  "Reads and validates a `norma` v`1.0` `effective-enforcement.yaml` (or JSON)
+  file strictly fail-closed against `:norma/EffectiveEnforcement`."
   [path]
   (if (nil? path)
     (result/ok nil)
-    (let [lower (string/lower-case (str path))
-          parsed-res (if (or (string/ends-with? lower ".yaml")
-                             (string/ends-with? lower ".yml"))
-                       (fs/read-yaml-file path {:key-fn keyword})
-                       (fs/read-json-file path))]
+    (let [parsed-res (fs/read-yaml-file path)]
       (result/bind
        parsed-res
        (fn [raw]
-         (cond
-           (not (map? raw))
-           (result/err :schema/invalid
-                       (str "Enforcement file must contain a JSON/YAML object: " path)
-                       [:enforcement])
-
-           (or (contains? raw :rules) (contains? raw "rules"))
-           (let [decoded (schema/decode :skill/EffectiveEnforcement raw)]
-             (result/map-error-path
-              (schema/validate :skill/EffectiveEnforcement decoded)
-              [:enforcement]))
-
-           :else
-           (result/ok raw)))))))
+         (result/map-error-path
+          (schema/validate-norma-effective-enforcement raw)
+          [:enforcement]))))))
 
 (defn- resolve-citena-dir
   [project-dir]
@@ -458,7 +454,7 @@
                   :profile (:profile opts))))
    (fn [v]
      {:exit (:exit_code v)
-      :stdout (if (= "json" fmt) (format-json v) (human-verify v))
+      :stdout (format-structured fmt v human-verify)
       :stderr ""})))
 
 (defn- handle-build
@@ -490,41 +486,6 @@
                                 ", unchanged " (count (:unchanged wr))
                                 " under " (:out-dir wr) "\n"))})))))
 
-(defn- handle-compose-linters
-  [opts fmt]
-  (let [raw-inputs (if (seq (:in opts))
-                     (:in opts)
-                     [(or (:project opts) ".")])]
-    (result->cli-response
-     fmt
-     (result/let-ok [loaded-inputs
-                     (result/collect
-                      (map (fn [in-path]
-                             (result/let-ok [{:keys [skill-path]} (resolve-skill-target in-path)]
-                               (read-skill-manifest-file skill-path)))
-                           raw-inputs))
-                     enforcement (load-enforcement-file (:enforcement opts))
-                     res (api/compose-linters loaded-inputs
-                                              (medley/assoc-some {}
-                                                                 :enforcement enforcement))]
-       (result/ok (:files res)))
-     (fn [files]
-       (if-let [out-dir (:out opts)]
-         (check-or-write-outputs
-          opts fmt out-dir files
-          {:check-ok "compose-linters --check: OK\n"
-           :check-fail "compose-linters --check: OUT OF DATE\n"
-           :write-human-fn (fn [wr]
-                             (str "compose-linters: wrote " (count (:written wr))
-                                  ", unchanged " (count (:unchanged wr))
-                                  " under " (:out-dir wr) "\n"))})
-         {:exit exit-ok
-          :stdout (if (= "json" fmt)
-                    (format-json {:files files})
-                    (str "compose-linters: " (count files) " file(s)\n"
-                         (string/join "" (map #(str "  - " % "\n") (keys files)))))
-          :stderr ""})))))
-
 (defn- handle-drift
   [opts fmt]
   (result->cli-response
@@ -541,7 +502,7 @@
                        (and (:strict report)
                             (pos? (get-in report [:summary :watch_gaps] 0))))]
        {:exit (if failed? exit-check-failed exit-ok)
-        :stdout (if (= "json" fmt) (format-json report) (human-drift report))
+        :stdout (format-structured fmt report human-drift)
         :stderr ""}))))
 
 (defn- handle-recover
@@ -555,7 +516,7 @@
                    :show-private (boolean (:show-private opts))}))
    (fn [v]
      {:exit exit-ok
-      :stdout (if (= "json" fmt) (format-json v) (human-recover v))
+      :stdout (format-structured fmt v human-recover)
       :stderr ""})))
 
 (defn- check-no-manifest-synth-cmd
@@ -611,25 +572,31 @@
        (fn [{:keys [mode val]}]
          (if (= :write mode)
            {:exit exit-ok
-            :stdout (if (= "json" fmt)
-                      (format-json (select-keys val [:updated_ids :reused_ids :lock]))
-                      (str "synth: updated " (count (:updated_ids val))
-                           ", reused " (count (:reused_ids val)) "\n"))
+            :stdout (format-structured
+                     fmt
+                     (select-keys val [:updated_ids :reused_ids :lock])
+                     (fn [d]
+                       (str "synth: updated " (count (:updated_ids d))
+                            ", reused " (count (:reused_ids d)) "\n")))
             :stderr ""}
            {:exit (if (:up_to_date? val) exit-ok exit-check-failed)
-            :stdout (if (= "json" fmt) (format-json val) (human-synth-plan val))
+            :stdout (format-structured fmt val human-synth-plan)
             :stderr ""}))))))
 
 (defn- handle-pairs
   [opts fmt]
   (result->cli-response
    fmt
-   (result/let-ok [{:keys [raw-project]} (load-skill-project-and-sources opts false)]
-     (api/pairs raw-project {:show-private (boolean (:show-private opts))}))
+   (result/let-ok [{:keys [raw-project enforcement]} (load-skill-project-and-sources opts false)]
+     (api/pairs raw-project
+                (medley/assoc-some
+                 {:show-private (boolean (:show-private opts))}
+                 :enforcement enforcement)))
    (fn [res]
      {:exit exit-ok
-      :stdout (if (= "json" fmt)
-                (verify-mod/format-pairs-json res)
+      :stdout (case fmt
+                "json" (verify-mod/format-pairs-json res)
+                "yaml" (verify-mod/format-pairs-yaml res)
                 (verify-mod/format-pairs-human res))
       :stderr ""})))
 
@@ -650,8 +617,9 @@
                   (if (= "json" fmt)
                     (format-json (:report v))
                     (:yaml v))
-                  (if (= "json" fmt)
-                    (format-json v)
+                  (case fmt
+                    "json" (format-json v)
+                    "yaml" (format-yaml v)
                     (str (json/generate-string v {:pretty true}) "\n")))
         :stderr ""}))))
 
@@ -665,12 +633,13 @@
                     #(fs/write-outputs-atomically! % schemas))
        (fn [wr]
          {:exit exit-ok
-          :stdout (if (= "json" fmt)
-                    (format-json wr)
-                    (str "Exported " (count schemas) " schemas to " (:out-dir wr) "\n"))
+          :stdout (format-structured
+                   fmt
+                   wr
+                   (fn [w] (str "Exported " (count schemas) " schemas to " (:out-dir w) "\n")))
           :stderr ""}))
       {:exit exit-ok
-       :stdout (format-json schemas)
+       :stdout (if (= "yaml" fmt) (format-yaml schemas) (format-json schemas))
        :stderr ""})))
 
 (defn- wrap-command
@@ -709,7 +678,7 @@
     "Verify skill manifest, drift, watch gaps, linter rules, synth.lock.yaml, and ablation ledgers offline"
     (merge project-base-spec
            {:profile {:ref "<name>" :desc "Expected skill profile for ablation checks"}
-            :enforcement {:ref "<file>" :desc "Optional effective-enforcement.json/yaml override"}
+            :enforcement {:ref "<file>" :desc "Optional norma v1.0 effective-enforcement.yaml override"}
             :as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger expiration checks"}
             :target-release {:ref "<ver>" :desc "Target release version for release_range checks"}
             :strict {:coerce :boolean :desc "Escalate context_drift, watch gaps, and warnings to exit 1"}
@@ -720,26 +689,16 @@
     handle-verify)
    (command-entry
     ["build"]
-    "Compose and atomically emit SKILL.md, rationale.md, provenance.yaml, handbook.md, and linters/*"
+    "Compose and atomically emit SKILL.md, model-tiers/*.md, rationale.md, provenance.yaml, handbook.md, and linters/check-fragments.yaml"
     (merge project-base-spec
            {:profile {:ref "<name>" :desc "Single skill profile to emit"}
-            :all-profiles {:coerce :boolean :desc "Emit profiles/<p>/SKILL.md for every configured profile"}
-            :enforcement {:ref "<file>" :desc "Optional effective-enforcement.json/yaml override"}
+            :all-profiles {:coerce :boolean :desc "Emit SKILL.md (frontier) plus model-tiers/<tier>.md for non-primary tiers"}
+            :enforcement {:ref "<file>" :desc "Optional norma v1.0 effective-enforcement.yaml override"}
             :as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger evaluation"}
             :out {:ref "<dir>" :default "out" :desc "Output directory"}
             :check {:coerce :boolean :desc "Fail with exit 1 when output directory differs without writing"}
             :include-profile-metadata {:coerce :boolean :desc "Include profile name in SKILL.md frontmatter"}})
     handle-build)
-   (command-entry
-    ["compose-linters"]
-    "Merge linter_rule fragments across one or more skills into target configs and check-fragments.json"
-    {:project {:ref "<dir|file>" :desc "Default skill project when --in is omitted"}
-     :in {:ref "<dir|file>" :coerce [:string] :desc "Skill directory or skill.yaml file to merge (repeatable)"}
-     :enforcement {:ref "<file>" :desc "Optional effective-enforcement.json/yaml override"}
-     :out {:ref "<dir>" :desc "Output directory for merged linter fragments"}
-     :check {:coerce :boolean :desc "Fail with exit 1 when --out differs without writing"}
-     :format format-opt-spec}
-    handle-compose-linters)
    (command-entry
     ["drift"]
     "Inspect 4-state citation drift and watch gaps offline"
@@ -765,7 +724,8 @@
    (command-entry
     ["pairs"]
     "Emit claim-versus-source reviewer pairs enriched with skill fidelity and reasons"
-    project-base-spec
+    (merge project-base-spec
+           {:enforcement {:ref "<file>" :desc "Optional norma v1.0 effective-enforcement.yaml override"}})
     handle-pairs)
    (command-entry
     ["provenance"]

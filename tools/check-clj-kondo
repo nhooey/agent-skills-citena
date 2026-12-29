@@ -3,5 +3,12 @@ set -euo pipefail
 
 export HOME="${TMPDIR}/home"
 mkdir -p "${HOME}"
-clj-kondo --config-dir "${src}/.clj-kondo" --cache false --lint "${src}/src" "${src}/test"
+
+kondo_cfg="${TMPDIR}/kondo-cfg"
+cp -rL "${src}/.clj-kondo" "${kondo_cfg}"
+chmod -R u+w "${kondo_cfg}"
+mkdir -p "${kondo_cfg}/io.github.nhooey"
+cp -rL "${citenaKondoExport}" "${kondo_cfg}/io.github.nhooey/citena"
+
+clj-kondo --config-dir "${kondo_cfg}" --cache false --lint "${src}/src" "${src}/test"
 touch "${out}"

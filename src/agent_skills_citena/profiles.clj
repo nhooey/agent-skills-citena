@@ -1,8 +1,9 @@
 (ns agent-skills-citena.profiles
   "Pure 3-level model-tier fidelity ladder (`:full | :cue | :omit`),
   `model_absorbed: true` handling, non-pruning `complete` handbook view,
-  `cue` IR pre-pass, `citena.api` `:node-classifier` generator, optional
-  `effective-enforcement.json` overrides, and Profile Coverage Matrix builder."
+  `cue` IR pre-pass, `citena.api` `:node-classifier` generator, fail-closed
+  `norma` v`1.0` `effective-enforcement.yaml` evaluation, and Profile Coverage
+  Matrix builder."
   (:require
    [agent-skills-citena.defaults :as defaults]
    [citena.result :as result]
@@ -11,6 +12,10 @@
 (def complete-profile-name
   "Built-in non-pruning human handbook profile name."
   "complete")
+
+(def primary-tier-name
+  "Canonical primary tier emitted to `SKILL.md`."
+  "frontier")
 
 (def fidelity-modes
   "Valid fidelity modes in the 3-level ladder."
@@ -22,15 +27,12 @@
 (def ^:private container-kinds
   #{:section :combine :synthesize})
 
-(def ^:private blocking-enforcement-modes
-  #{:enforced :blocking :pre-tool :post-edit :pre-commit :ci :error :warning})
-
-(def ^:private non-blocking-enforcement-modes
-  #{:off :periodic :none :disabled})
+(def ^:private active-deterministic-buckets
+  #{"in_loop" "local_vcs" "nix_check"})
 
 (def ^:private default-tier-order
-  {"legacy" 0
-   "small" 1
+  {"compact" 0
+   "standard" 1
    "frontier" 2})
 
 (defn- normalize-key-str
@@ -89,7 +91,7 @@
 
 (defn ordered-profile-names
   "Returns configured AI profile names in canonical display order (placing
-  `legacy`, `small`, `frontier` first when present, followed by any custom
+  `compact`, `standard`, `frontier` first when present, followed by any custom
   profiles sorted lexicographically)."
   [profile-defs]
   (let [names (keys (normalize-profile-defs profile-defs))]
@@ -118,75 +120,84 @@
                        (string/join ", " (sort (keys defs))))
                   [:profile]))))
 
-(defn- normalize-enforcement-entry
-  [v]
-  (cond
-    (true? v) :enforced
-    (false? v) :off
-    (keyword? v) v
-    (string? v) (keyword (string/lower-case v))
-    (map? v) (let [enforced (:enforced v)
-                   sev (some-> (:severity v) normalize-mode)]
-               (cond
-                 (false? enforced) :off
-                 (= :off sev) :off
-                 (true? enforced) (or sev :enforced)
-                 (some? (:mode v)) (normalize-mode (:mode v))
-                 :else nil))
-    :else nil))
+(defn- field-val
+  [m kw]
+  (when (and (map? m) (seq m))
+    (if (sorted? m)
+      (let [sample-k (key (first m))]
+        (cond
+          (keyword? sample-k) (get m kw)
+          (string? sample-k) (get m (name kw))
+          :else nil))
+      (if (contains? m kw)
+        (get m kw)
+        (get m (name kw))))))
+
+(defn- rule-summary-blocking?
+  "Returns true if and only if a `norma` v`1.0` `rule_summary` entry satisfies
+  all four fail-closed deterministic enforcement invariants:
+  1. `wiring_status == \"verified\"`
+  2. `highest_strength == \"deterministic\"`
+  3. `fail_policy == \"fail_closed\"`
+  4. `enforced_buckets` includes `\"in_loop\"`, `\"local_vcs\"`, or `\"nix_check\"`."
+  [summary]
+  (and (map? summary)
+       (= "verified" (some-> (field-val summary :wiring_status) normalize-key-str))
+       (= "deterministic" (some-> (field-val summary :highest_strength) normalize-key-str))
+       (= "fail_closed" (some-> (field-val summary :fail_policy) normalize-key-str))
+       (boolean
+        (some #(contains? active-deterministic-buckets (normalize-key-str %))
+              (or (field-val summary :enforced_buckets) [])))))
 
 (defn normalize-enforcement
-  "Normalizes an optional `:enforcement` input (either a flat
-  `{rule-id -> effective-mode}` map or a validated `:skill/EffectiveEnforcement`
-  document with `:rules`) into a lookup map keyed by rule ID string and
-  `[target-kw rule-str]`."
+  "Normalizes a validated `norma` v`1.0` `effective-enforcement.yaml` document
+  (carrying `rule_summary`) into a lookup map `{rule-id-str -> :blocking | :non-blocking}`.
+  Already-normalized `{rule-id -> :blocking|:non-blocking}` maps are passed
+  through; `nil` returns `{}`."
   [enforcement]
   (cond
     (nil? enforcement) {}
 
-    (and (map? enforcement) (sequential? (:rules enforcement)))
-    (reduce (fn [acc entry]
-              (let [mode (normalize-enforcement-entry entry)
-                    rule (:rule entry)
-                    target (some-> (:target entry) normalize-mode)]
-                (cond-> acc
-                  (and (some? rule) (some? mode)) (assoc rule mode)
-                  (and (some? target) (some? rule) (some? mode)) (assoc [target rule] mode))))
-            {}
-            (:rules enforcement))
+    (and (map? enforcement) (some? (field-val enforcement :rule_summary)))
+    (let [summary-map (field-val enforcement :rule_summary)]
+      (reduce-kv (fn [acc rule-id summary]
+                   (assoc acc
+                          (normalize-key-str rule-id)
+                          (if (rule-summary-blocking? summary)
+                            :blocking
+                            :non-blocking)))
+                 {}
+                 summary-map))
 
-    (map? enforcement)
-    (reduce-kv (fn [acc k v]
-                 (let [mode (normalize-enforcement-entry v)]
-                   (if (some? mode)
-                     (assoc acc (if (vector? k) k (normalize-key-str k)) mode)
-                     acc)))
-               {}
-               enforcement)
+    (and (map? enforcement)
+         (every? #(contains? #{:blocking :non-blocking} %) (vals enforcement)))
+    enforcement
 
     :else {}))
 
 (defn lookup-enforcement-mode
-  "Looks up the normalized effective enforcement mode for `node` in
-  `enforcement-map` (matching `[target rule]`, `:id`, or `:rule`)."
+  "Looks up the normalized effective enforcement posture (`:blocking`,
+  `:non-blocking`, or `nil`) for `node` in `enforcement-map` by `:rule_id` or
+  `:id`."
   [node enforcement-map]
   (when (seq enforcement-map)
-    (let [target (some-> (:target node) normalize-mode)
-          rule (:rule node)
+    (let [rid (:rule_id node)
           nid (:id node)]
-      (or (when (and target rule) (get enforcement-map [target rule]))
-          (when nid (get enforcement-map nid))
-          (when rule (get enforcement-map rule))))))
+      (or (when rid (get enforcement-map rid))
+          (when nid (get enforcement-map nid))))))
 
 (defn enforcement-blocking?
-  "Returns true when normalized enforcement mode `m` blocks in the inner loop."
+  "Returns true when normalized enforcement posture `m` is verified,
+  deterministic, fail-closed, and active in `in_loop`, `local_vcs`, or
+  `nix_check`."
   [m]
-  (contains? blocking-enforcement-modes m))
+  (= :blocking m))
 
 (defn enforcement-non-blocking?
-  "Returns true when normalized enforcement mode `m` is disabled or periodic-only."
+  "Returns true when normalized enforcement posture `m` is explicitly present
+  but fails any deterministic fail-closed verification requirement."
   [m]
-  (contains? non-blocking-enforcement-modes m))
+  (= :non-blocking m))
 
 (defn- normalize-node-profile-modes
   [profile-modes]
@@ -205,8 +216,8 @@
 
   Options:
   - `:profile-defs` — declared profile definitions map (defaults to shipped).
-  - `:enforcement` — optional flat `rule_id -> mode` map or
-    `:skill/EffectiveEnforcement` document.
+  - `:enforcement` — optional validated `norma` v`1.0` `effective-enforcement`
+    document.
   - `:ancestor-omitted?` — true when an ancestor section is omitted."
   [node profile-name {:keys [profile-defs enforcement ancestor-omitted?]}]
   (let [pname (normalize-key-str profile-name)
@@ -233,13 +244,13 @@
         (cond
           (= :omit base-mode) :omit
 
-          ;; Inner-loop enforced rule with a cue compresses automatically to `:cue`.
+          ;; Verified deterministic fail-closed rule with a cue compresses to `:cue`.
           (and (enforcement-blocking? enf-mode)
                (= :full base-mode)
                (has-cue? node))
           :cue
 
-          ;; Disabled / periodic-only rule retains conceptual prose unless explicitly omitted.
+          ;; Unverified / fail-open / non-deterministic rule retains full prose unless explicitly omitted.
           (and (enforcement-non-blocking? enf-mode)
                (nil? explicit))
           :full
@@ -434,9 +445,9 @@
       (not= :linter_rule (:kind node)) "—"
       (or ancestor-declared-excluded? (contains? non-included-dispositions declared-disp)) "—"
       (enforcement-non-blocking? (lookup-enforcement-mode node enf-map))
-      (str "linter (" (name (:target node)) ", off)")
+      (str "linter (" (name (:tool node)) ", unverified)")
       :else
-      (str "linter (" (name (:target node)) ")"))))
+      (str "linter (" (name (:tool node)) ")"))))
 
 (defn- walk-matrix-rows
   [nodes profiles resolve-opts ancestor-omitted-by-profile ancestor-declared-excluded?]
@@ -480,7 +491,7 @@
 
 (defn profile-coverage-matrix
   "Pure function computing the side-by-side Profile Coverage Matrix across
-  `complete`, configured AI profiles (e.g. `legacy`, `small`, `frontier`), and
+  `complete`, configured AI profiles (`compact`, `standard`, `frontier`), and
   `linters`.
 
   Returns a `citena.result` holding `{:columns [...] :profiles [...] :rows [...]}`."

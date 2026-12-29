@@ -9,17 +9,14 @@ frontmatter:
     - "**/*.rs"
 profile_defs:
   frontier:
-    description: Frontier model profile
+    description: Frontier model tier profile
     default_mode: full
-  small:
-    description: Small model profile
+  standard:
+    description: Standard model tier profile
     default_mode: cue
-  legacy:
-    description: Legacy model profile
+  compact:
+    description: Compact model tier profile
     default_mode: full
-hook_triggers:
-  - clippy
-  - ruff
 nodes:
   - kind: section
     id: error-handling
@@ -31,19 +28,19 @@ nodes:
         cue: Prefer Result propagation over unwrap().
         profile_modes:
           frontier: cue
-          small: full
-          legacy: full
+          standard: full
+          compact: full
       - kind: prose
         id: basic-borrow-checker
         body: Satisfy the borrow checker before cloning values.
         model_absorbed: true
       - kind: linter_rule
         id: clippy-unwrap-used
-        target: clippy
-        rule: clippy::unwrap_used
+        tool: clippy
+        rule_id: clippy.unwrap_used
         cost_class: fast
-        scope: project
-        autofixable: false
+        scope: package
+        autofix: none
         skill_projection: agent_reason
         reasons:
           - audience: agent
@@ -51,7 +48,7 @@ nodes:
           - audience: maintainer
             text: Enforced by workspace clippy lint configuration.
         fragment:
-          lint_levels:
+          lints:
             unwrap_used: deny
           config:
             cognitive-complexity-threshold: 25

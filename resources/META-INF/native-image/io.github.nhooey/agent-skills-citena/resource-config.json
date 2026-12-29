@@ -1,0 +1,12 @@
+{
+  "resources": {
+    "includes": [
+      {
+        "pattern": "\\Qagent_skills_citena/VERSION\\E"
+      },
+      {
+        "pattern": "\\Qagent_skills_citena/defaults.yaml\\E"
+      }
+    ]
+  }
+}

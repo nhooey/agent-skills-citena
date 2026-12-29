@@ -1,16 +1,16 @@
 kind: linter_rule
 id: clippy-unwrap-used
-target: clippy
-rule: clippy::unwrap_used
+tool: clippy
+rule_id: clippy.unwrap_used
 cost_class: fast
-scope: project
-autofixable: false
+scope: package
+autofix: none
 skill_projection: omit
 reasons:
   - audience: maintainer
     text: Prevents runtime panics in production binaries.
 fragment:
-  lint_levels:
+  lints:
     unwrap_used: deny
   config:
     cognitive-complexity-threshold: 25

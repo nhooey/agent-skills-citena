@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export HOME="${TMPDIR}/home"
+mkdir -p "${HOME}"
+
+# 1. Build pilot 01 and pilot 03 and validate emitted check-fragments.yaml
+#    against norma's exported Draft 2020-12 check-fragments.schema.json.
+out01="${TMPDIR}/out01"
+out03="${TMPDIR}/out03"
+"${agentSkillsCitenaBin}" build \
+  --project "${fixturesDir}/01-linter-heavy" \
+  --as-of "2026-05-01T00:00:00Z" \
+  --out "${out01}"
+
+"${agentSkillsCitenaBin}" build \
+  --project "${fixturesDir}/03-source-anchored" \
+  --source "docs-web=${fixturesDir}/03-source-anchored/sources" \
+  --source "flake-docs=${fixturesDir}/03-source-anchored/sources" \
+  --as-of "2026-05-01T00:00:00Z" \
+  --out "${out03}"
+
+cf_schema="${normaSchemas}/check-fragments.schema.json"
+if [ ! -f "${cf_schema}" ]; then
+  printf 'Missing norma check-fragments.schema.json at %s\n' "${cf_schema}" >&2
+  exit 1
+fi
+
+check-jsonschema --schemafile "${cf_schema}" "${out01}/linters/check-fragments.yaml"
+check-jsonschema --schemafile "${cf_schema}" "${out03}/linters/check-fragments.yaml"
+
+# Ensure skill_projection never leaks into check-fragments.yaml.
+if grep -q 'skill_projection' "${out01}/linters/check-fragments.yaml" "${out03}/linters/check-fragments.yaml"; then
+  printf 'Forbidden skill_projection leaked into check-fragments.yaml\n' >&2
+  exit 1
+fi
+
+# 2. Validate --enforcement ingestion against norma's conformance fixtures.
+valid_dir="${normaFixtures}/effective-enforcement/valid"
+invalid_dir="${normaFixtures}/effective-enforcement/invalid"
+
+shopt -s nullglob
+valid_count=0
+for fixture in "${valid_dir}"/*.yaml "${valid_dir}"/*.json; do
+  valid_count=$((valid_count + 1))
+  build_out="${TMPDIR}/enf-valid-${valid_count}"
+  "${agentSkillsCitenaBin}" build \
+    --project "${fixturesDir}/01-linter-heavy" \
+    --enforcement "${fixture}" \
+    --as-of "2026-05-01T00:00:00Z" \
+    --out "${build_out}" >/dev/null
+done
+
+if [ "${valid_count}" -eq 0 ]; then
+  printf 'No valid effective-enforcement fixtures found in %s\n' "${valid_dir}" >&2
+  exit 1
+fi
+
+invalid_count=0
+for fixture in "${invalid_dir}"/*.yaml "${invalid_dir}"/*.json; do
+  invalid_count=$((invalid_count + 1))
+  build_out="${TMPDIR}/enf-invalid-${invalid_count}"
+  if "${agentSkillsCitenaBin}" build \
+    --project "${fixturesDir}/01-linter-heavy" \
+    --enforcement "${fixture}" \
+    --as-of "2026-05-01T00:00:00Z" \
+    --out "${build_out}" >/dev/null 2>&1; then
+    printf 'Expected invalid effective-enforcement fixture to fail closed: %s\n' "${fixture}" >&2
+    exit 1
+  fi
+done
+
+if [ "${invalid_count}" -eq 0 ]; then
+  printf 'No invalid effective-enforcement fixtures found in %s\n' "${invalid_dir}" >&2
+  exit 1
+fi
+
+printf 'norma-contract: ok (validated %d valid and %d invalid enforcement fixtures)\n' \
+  "${valid_count}" "${invalid_count}" > "${out}"

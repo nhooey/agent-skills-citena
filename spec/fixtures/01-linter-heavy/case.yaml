@@ -2,22 +2,17 @@ kind: pilot-linter-heavy
 mode: both
 as_of: "2026-05-01T00:00:00Z"
 profile: frontier
-enforcement_file: enforcement.json
+enforcement_file: effective-enforcement.yaml
 expected_exit: 0
 expected_files:
   - SKILL.md
   - handbook.md
-  - linters/.shellcheckrc
-  - linters/check-fragments.json
-  - linters/clj-kondo.edn
-  - linters/hook-triggers.json
-  - linters/ruff.toml
-  - linters/shellcheck.flags
+  - linters/check-fragments.yaml
   - provenance.yaml
   - rationale.md
 skill_contains:
   - "name: hygiene-linter-pilot"
-  - "`F401`"
+  - "`ruff.f401`"
   - "Remove or prefix unused Clojure bindings with an underscore"
   - "Keep core logic pure"
 skill_not_contains:
@@ -28,8 +23,8 @@ enforced_skill_contains:
   - "Avoid mutable default arguments"
 handbook_contains:
   - "Automated Lint Rules"
-  - "B006"
-  - "SC2086"
+  - "ruff.b006"
+  - "shellcheck.sc2086"
 rationale_contains:
   - "## Profile coverage matrix"
   - "rule-ruff-b006"

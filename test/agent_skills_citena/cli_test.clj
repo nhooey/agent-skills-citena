@@ -76,23 +76,23 @@
                                  :body "Return Result values instead of calling unwrap in production code."
                                  :cue "Prefer Result propagation over unwrap()."
                                  :profile_modes {"frontier" :cue
-                                                 "small" :full}
+                                                 "standard" :full}
                                  :verification_status :verified
                                  :reasons [{:audience :agent
                                             :text "Use ? to propagate Result errors."}]
                                  :citations [cit-prose]}
                                 {:kind :linter_rule
                                  :id "clippy-unwrap-used"
-                                 :target :clippy
-                                 :rule "clippy::unwrap_used"
+                                 :tool :clippy
+                                 :rule_id "clippy.unwrap_used"
                                  :cost_class :fast
-                                 :scope :project
-                                 :autofixable false
+                                 :scope :package
+                                 :autofix :none
                                  :skill_projection :agent_reason
                                  :verification_status :verified
                                  :reasons [{:audience :agent
                                             :text "Avoid panicking on None or Err."}]
-                                 :fragment {:lint_levels {"unwrap_used" :deny}}
+                                 :fragment {:lints {"unwrap_used" :deny}}
                                  :citations [cit-linter]}]}]
         nodes (if synth?
                 (conj base-nodes
@@ -108,8 +108,7 @@
                   :frontmatter {:name "rust-safety"
                                 :description "Enforce safe Rust error handling."}
                   :profile_defs {"frontier" {:default_mode :full}
-                                 "small" {:default_mode :cue}}
-                  :hook_triggers [:clippy]
+                                 "standard" {:default_mode :cue}}
                   :nodes nodes}
         sources {:schema_version 1
                  :sources {"rust-guide"
@@ -155,7 +154,7 @@
           v (cli/run-cli ["--version"])]
       (is (= 0 (:exit h)))
       (is (string/includes? (:stdout h) "verify"))
-      (is (string/includes? (:stdout h) "compose-linters"))
+      (is (not (string/includes? (:stdout h) "compose-linters")))
       (is (= 0 (:exit v)))
       (is (string/starts-with? (:stdout v) "agent-skills-citena "))))
 
@@ -174,16 +173,22 @@
             src-dir (.resolve tmp "sources")]
         (write-sample-project! proj-dir src-dir :private? true :watch? true)
         (let [source-arg (str "rust-guide=" src-dir)]
-          (testing "verify succeeds with ablation_policy :warn (exit 0) in human and json formats"
+          (testing "verify succeeds with ablation_policy :warn (exit 0) in human, yaml, and json formats"
             (let [h (cli/run-cli ["verify" "--project" (str proj-dir)
                                   "--source" source-arg
                                   "--as-of" "2026-04-01T00:00:00Z"])
+                  y (cli/run-cli ["verify" "--project" (str proj-dir)
+                                  "--source" source-arg
+                                  "--as-of" "2026-04-01T00:00:00Z"
+                                  "--format" "yaml"])
                   j (cli/run-cli ["verify" "--project" (str proj-dir)
                                   "--source" source-arg
                                   "--as-of" "2026-04-01T00:00:00Z"
                                   "--format" "json"])]
               (is (= 0 (:exit h)) (pr-str h))
               (is (string/includes? (:stdout h) "verify: OK"))
+              (is (= 0 (:exit y)) (pr-str y))
+              (is (result/ok? (yaml/parse-string (:stdout y))))
               (is (= 0 (:exit j)) (pr-str j))
               (is (true? (:passed? (json/parse-string (:stdout j) true))))))
 
@@ -233,9 +238,25 @@
             src-dir (.resolve tmp "sources")
             out-dir (.resolve tmp "out")
             all-dir (.resolve tmp "out-all")
-            enf-file (.resolve tmp "enforcement.json")]
+            enf-file (write-yaml! tmp "effective-enforcement.yaml"
+                                  {"schema_version" "1.0"
+                                   "targets" {}
+                                   "rule_summary" {"clippy.unwrap_used" {"highest_strength" "deterministic"
+                                                                         "enforced_buckets" ["periodic"]
+                                                                         "wiring_status" "unverified"
+                                                                         "fail_policy" "fail_open"
+                                                                         "has_non_bypassable_anchor" false
+                                                                         "capability_gaps" []
+                                                                         "bypass_surfaces" []}}
+                                   "capability_gaps" []
+                                   "bypass_surfaces" []})
+            bad-enf-file (write-file! tmp "bad-enforcement.yaml" "clippy.unwrap_used: off\n")]
         (write-sample-project! proj-dir src-dir)
-        (spit (str enf-file) (json/generate-string {"clippy::unwrap_used" "off"}))
+
+        (let [bad-res (cli/run-cli ["build" "--project" (str proj-dir)
+                                    "--enforcement" (str bad-enf-file)
+                                    "--out" (str out-dir)])]
+          (is (= 2 (:exit bad-res)) (pr-str bad-res)))
 
         (let [res1 (cli/run-cli ["build" "--project" (str (.resolve proj-dir "skill.yaml"))
                                  "--profile" "frontier"
@@ -256,7 +277,7 @@
           (is (bfs/exists? (.resolve out-dir "rationale.md")))
           (is (bfs/exists? (.resolve out-dir "provenance.yaml")))
           (is (bfs/exists? (.resolve out-dir "handbook.md")))
-          (is (bfs/exists? (.resolve out-dir "linters/check-fragments.json")))
+          (is (bfs/exists? (.resolve out-dir "linters/check-fragments.yaml")))
           (is (= 0 (:exit res2)) (pr-str res2))
           (is (empty? (:written (json/parse-string (:stdout res2) true))))
           (is (= 0 (:exit chk-ok)) (pr-str chk-ok))
@@ -274,51 +295,24 @@
                                     "--all-profiles"
                                     "--out" (str all-dir)])]
           (is (= 0 (:exit all-res)) (pr-str all-res))
-          (is (bfs/exists? (.resolve all-dir "profiles/frontier/SKILL.md")))
-          (is (bfs/exists? (.resolve all-dir "profiles/small/SKILL.md"))))))))
+          (is (bfs/exists? (.resolve all-dir "SKILL.md")))
+          (is (bfs/exists? (.resolve all-dir "model-tiers/standard.md"))))))))
 
-(deftest compose-linters-and-schema-export-test
+(deftest schema-export-and-corrupt-synth-lock-test
   (with-temp-dir
     (fn [^Path tmp]
-      (let [skill-a (write-yaml! tmp "a/skill.yaml"
-                                 {:schema_version 1
-                                  :frontmatter {:name "skill-a" :description "A"}
-                                  :profile_defs {"frontier" {:default_mode :full}}
-                                  :nodes [{:kind :linter_rule
-                                           :id "r1"
-                                           :target :ruff
-                                           :rule "E501"
-                                           :fragment {:select ["E501"]}}]})
-            skill-b (write-yaml! tmp "b/skill.yaml"
-                                 {:schema_version 1
-                                  :frontmatter {:name "skill-b" :description "B"}
-                                  :profile_defs {"frontier" {:default_mode :full}}
-                                  :nodes [{:kind :linter_rule
-                                           :id "r2"
-                                           :target :ruff
-                                           :rule "F401"
-                                           :fragment {:select ["F401"]}}]})
-            skill-c (write-yaml! tmp "c/skill.yaml"
-                                 {:schema_version 1
-                                  :frontmatter {:name "skill-c" :description "C"}
-                                  :profile_defs {"frontier" {:default_mode :full}}
-                                  :nodes [{:kind :linter_rule
-                                           :id "r3"
-                                           :target :ruff
-                                           :rule "E501"
-                                           :fragment {:ignore ["E501"]}}]})
-            out-linters (.resolve tmp "merged-linters")
-            out-schemas (.resolve tmp "schemas")
-            ok (cli/run-cli ["compose-linters" "--in" (str skill-a) "--in" (str skill-b)
-                             "--out" (str out-linters)])
-            conflict (cli/run-cli ["compose-linters" "--in" (str skill-a) "--in" (str skill-c)])
-            exp (cli/run-cli ["schema" "export" "--out" (str out-schemas)])]
-        (is (= 0 (:exit ok)) (pr-str ok))
-        (is (bfs/exists? (.resolve out-linters "linters/ruff.toml")))
-        (is (bfs/exists? (.resolve out-linters "linters/check-fragments.json")))
-        (is (= 1 (:exit conflict)) (pr-str conflict))
+      (let [out-schemas (.resolve tmp "schemas")
+            exp (cli/run-cli ["schema" "export" "--out" (str out-schemas)])
+            proj-dir (.resolve tmp "project")
+            src-dir (.resolve tmp "sources")]
         (is (= 0 (:exit exp)) (pr-str exp))
-        (is (bfs/exists? (.resolve out-schemas "skill.schema.json")))))))
+        (is (bfs/exists? (.resolve out-schemas "skill.schema.json")))
+        (is (bfs/exists? (.resolve out-schemas "linter-rule.schema.json")))
+        (is (bfs/exists? (.resolve out-schemas "ablation-details.schema.json")))
+        (write-sample-project! proj-dir src-dir :synth? true)
+        (write-file! proj-dir "synth.lock.yaml" "entries: [unclosed\n")
+        (let [corrupt (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
+          (is (= 1 (:exit corrupt)) (pr-str corrupt)))))))
 
 (deftest security-hardening-containment-test
   (with-temp-dir

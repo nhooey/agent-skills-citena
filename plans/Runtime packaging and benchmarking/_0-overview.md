@@ -9,6 +9,8 @@ needs:
 
 # Runtime packaging and benchmarking
 
+Adds multi-runtime JVM, Project Leyden, and GraalVM native-image Nix packages plus `nix-perf` startup benchmarking and commit-linked test statistics.
+
 ## Observed state
 
 [Clojure skill compiler](../Clojure%20skill%20compiler/_0-overview.md) ships the base `packages.<system>.agent-skills-citena` (`agent-skills-citena-jvm`) package and deterministic Kaocha `:profiling` checks, with no alternative JVM/Leyden/GraalVM build matrix or `github:nhooey/nix-perf` benchmark and commit-linked `git-perf` configuration wired into `dev/flake-module.nix` yet.

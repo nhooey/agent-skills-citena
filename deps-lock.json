@@ -3,11 +3,10 @@
   "git-deps": [
     {
       "lib": "io.github.nhooey/citena",
-      "url": "ssh://git@github.com/nhooey/citena.git",
-      "rev": "4fb0593d0ad2e22f03eb48671d57a7555e7b40b4",
-      "git-dir": "ssh/github.com/nhooey/citena",
-      "hash": "sha256-b6+8l8ifm7m4vnwPPQHuTqKhmatEhK5WMrWl42IUUuY=",
-      "fetch": "builtins.fetchTree"
+      "url": "https://github.com/nhooey/citena.git",
+      "rev": "ff009e179c1f7dc1d5690456e62bdc0ec41ba146",
+      "git-dir": "https/github.com/nhooey/citena",
+      "hash": "sha256-UBerb+M5h0EE1OsLU1QBORfZnmBs96vga8OGKB8FwDQ="
     }
   ],
   "mvn-deps": [
@@ -477,21 +476,6 @@
       "hash": "sha256-4Gk2h7ALLMpAuyZ0pn9J2+OQaFtzGGAUlDWRVsfYaAo="
     },
     {
-      "mvn-path": "org/antlr/antlr4-master/4.11.1/antlr4-master-4.11.1.pom",
-      "mvn-repo": "https://repo1.maven.org/maven2/",
-      "hash": "sha256-cupd6Nq7ZhV4X9D+qqur1T3NrnD+FrzXx7lobApuAK0="
-    },
-    {
-      "mvn-path": "org/antlr/antlr4-runtime/4.11.1/antlr4-runtime-4.11.1.jar",
-      "mvn-repo": "https://repo1.maven.org/maven2/",
-      "hash": "sha256-4GxlU8HMwU02BS7EsPxvE7gIz5V7Wx3D9hv0AZlq2lk="
-    },
-    {
-      "mvn-path": "org/antlr/antlr4-runtime/4.11.1/antlr4-runtime-4.11.1.pom",
-      "mvn-repo": "https://repo1.maven.org/maven2/",
-      "hash": "sha256-xFbsKVkHjFkfvX72mtlACnJ5IAaNdGmJx0q4BO1oGzQ="
-    },
-    {
       "mvn-path": "org/babashka/cli/0.12.92/cli-0.12.92.jar",
       "mvn-repo": "https://repo.clojars.org/",
       "hash": "sha256-N2oWLrk3DeYHrF9gHGADjF+GDAlcZe1269xZZyA5Dps="
@@ -510,16 +494,6 @@
       "mvn-path": "org/bitbucket/cowwoc/diff-match-patch/1.2/diff-match-patch-1.2.pom",
       "mvn-repo": "https://repo1.maven.org/maven2/",
       "hash": "sha256-4HfYHf+dkiRFgOVz/Uv+3lk2hegLqdE/An1sX8V+6MU="
-    },
-    {
-      "mvn-path": "org/checkerframework/checker-qual/3.21.2/checker-qual-3.21.2.jar",
-      "mvn-repo": "https://repo1.maven.org/maven2/",
-      "hash": "sha256-foVUyQK5uDnmE5bP46ZMhOyr+462UsQQv9jk9cGo7Og="
-    },
-    {
-      "mvn-path": "org/checkerframework/checker-qual/3.21.2/checker-qual-3.21.2.pom",
-      "mvn-repo": "https://repo1.maven.org/maven2/",
-      "hash": "sha256-gcfUcJF39lpAvNWE2JqFfxrDicVFxa5pQMtvFDcjo5U="
     },
     {
       "mvn-path": "org/clojure/clojure/1.10.3/clojure-1.10.3.jar",
@@ -985,16 +959,6 @@
       "mvn-path": "org/tcrawley/dynapath/1.1.0/dynapath-1.1.0.pom",
       "mvn-repo": "https://repo1.maven.org/maven2/",
       "hash": "sha256-5OPOTeIWKm8U9QjB0Nv0s9tsrBk5E+kVeAhcGLesJho="
-    },
-    {
-      "mvn-path": "org/tomlj/tomlj/1.1.1/tomlj-1.1.1.jar",
-      "mvn-repo": "https://repo1.maven.org/maven2/",
-      "hash": "sha256-ODt8ZpZsQu5JE+yXentlc2MYZr3cUxjsSmIVtojdDWw="
-    },
-    {
-      "mvn-path": "org/tomlj/tomlj/1.1.1/tomlj-1.1.1.pom",
-      "mvn-repo": "https://repo1.maven.org/maven2/",
-      "hash": "sha256-E5MImvH5JgwATCIxMZfK6dsThcy7MEmagtWpMdF2L2Y="
     },
     {
       "mvn-path": "org/yaml/snakeyaml/2.3/snakeyaml-2.3.jar",

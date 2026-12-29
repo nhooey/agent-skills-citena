@@ -6,14 +6,14 @@ frontmatter:
     - architecture
     - design
 profile_defs:
-  legacy:
-    description: Legacy model profile needing full explanations
+  compact:
+    description: Compact model tier profile needing full explanations
     default_mode: full
-  small:
-    description: Small model profile using concise cues where available
+  standard:
+    description: Standard model tier profile using concise cues where available
     default_mode: cue
   frontier:
-    description: Frontier model profile omitting absorbed basics
+    description: Frontier model tier profile omitting absorbed basics
     default_mode: full
 id: principles-design-pilot
 title: Principles Design Pilot
@@ -31,8 +31,8 @@ nodes:
         body: Separate pure decision logic from effectful I/O boundaries so core behavior stays deterministic and testable without mocks.
         cue: Keep decision logic pure; isolate I/O in a thin shell.
         profile_modes:
-          legacy: full
-          small: cue
+          compact: full
+          standard: cue
           frontier: cue
         citations:
           - source_id: arch-book
@@ -47,8 +47,8 @@ nodes:
         body: Return structured result envelopes instead of throwing exceptions across module boundaries so callers handle failure explicitly.
         cue: Return structured errors as values rather than throwing.
         profile_modes:
-          legacy: full
-          small: cue
+          compact: full
+          standard: cue
           frontier: omit
         citations:
           - source_id: sibling-skill

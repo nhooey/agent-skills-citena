@@ -31,12 +31,12 @@ No unified public Clojure facade (`agent-skills-citena.api`) or offline CLI (`ag
   - **Offline guarantee:** `verify`, `build`, `compose-linters`, `drift`, `pairs`, `provenance`, and `schema export` never touch the network; only explicit out-of-band `synth` invokes a configured synthesizer adapter.
   - **Exit-code truth table:**
 
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Command succeeded with no blocking errors (including `ablation_policy: warn` warnings when `--strict-ablation` is not set). |
-| `1` | Verification failure (drift, `:watch` gap, `linter_rule` conflict, `synth.lock.json` mismatch, or ablation failure under `--strict-ablation`). |
-| `2` | CLI usage error, invalid manifest/schema input, or path/symlink containment violation. |
-| `3` | Unexpected I/O or external `synth --cmd` execution failure. |
+| Exit code | Meaning                                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Command succeeded with no blocking errors (including `ablation_policy: warn` warnings when `--strict-ablation` is not set).                    |
+| `1`       | Verification failure (drift, `:watch` gap, `linter_rule` conflict, `synth.lock.json` mismatch, or ablation failure under `--strict-ablation`). |
+| `2`       | CLI usage error, invalid manifest/schema input, or path/symlink containment violation.                                                         |
+| `3`       | Unexpected I/O or external `synth --cmd` execution failure.                                                                                    |
 
 - `flake.nix` exposes the base `packages.<system>.agent-skills-citena-jvm` (and `packages.<system>.agent-skills-citena` / `default`) via `clj-nix.lib.mkCljApp` (`jdkRunner = pinnedJdk`).
 - `test/agent_skills_citena/api_test.clj` and `test/agent_skills_citena/cli_test.clj` verify end-to-end in-memory API calls, `compose-linters` merging/conflict detection, CLI security hardening (symlink/path escapes, atomic writes, argv-only `synth --cmd`), exit-code truth table coverage, `--format human|json` modes, `--strict-ablation`, `--show-private`, and `--source` overrides.
