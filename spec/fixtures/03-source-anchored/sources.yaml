@@ -8,7 +8,7 @@ sources:
       witness_id: w-docs-web
       kind: web_doc
       url: https://example.invalid/docs/guide
-      retrieved_at: "2026-04-01T12:00:00Z"
+      accessed_at: "2026-04-01T12:00:00Z"
     container:
       kind: html_element
       selector: article#spec
@@ -32,7 +32,7 @@ sources:
     path: docs/flakes.md
     witness:
       witness_id: w-flake-docs
-      kind: git_file
+      kind: vcs_file
       repo: https://example.invalid/org/flakes.git
       rev: 0123456789abcdef
       path: docs/flakes.md
