@@ -76,8 +76,7 @@
                  :tags ["rust"]
                  :applies_to ["**/*.rs"]}
    :profile_defs {"frontier" {:default_mode :full}
-                  "small" {:default_mode :cue}}
-   :hook_triggers [:clippy]
+                  "standard" {:default_mode :cue}}
    :nodes [{:kind :section
             :id "error-handling"
             :title "Error Handling"
@@ -86,7 +85,7 @@
                         :body "Return Result values instead of calling unwrap in production code."
                         :cue "Prefer Result propagation over unwrap()."
                         :profile_modes {"frontier" :cue
-                                        "small" :full}
+                                        "standard" :full}
                         :verification_status :verified
                         :reasons [{:audience :agent
                                    :text "Use ? to propagate Result errors."}
@@ -97,19 +96,20 @@
                         :id "basic-borrow"
                         :body "Satisfy the borrow checker."
                         :model_absorbed true
+                        :profile_modes {"frontier" :full}
                         :verification_status :unverified}
                        {:kind :linter_rule
                         :id "clippy-unwrap-used"
-                        :target :clippy
-                        :rule "clippy::unwrap_used"
+                        :tool :clippy
+                        :rule_id "clippy.unwrap_used"
                         :cost_class :fast
-                        :scope :project
-                        :autofixable false
+                        :scope :package
+                        :autofix :none
                         :skill_projection :agent_reason
                         :verification_status :verified
                         :reasons [{:audience :agent
                                    :text "Avoid panicking on None or Err."}]
-                        :fragment {:lint_levels {"unwrap_used" :deny}}
+                        :fragment {:lints {"unwrap_used" :deny}}
                         :citations [cit-linter]}
                        {:kind :observation
                         :id "ablation-obs"
@@ -149,7 +149,8 @@
       (try
         (is (= "local offline doc"
                (String. ^bytes (store {:source-id "local-tree" :path "docs/guide.md" :overlay nil}) "UTF-8")))
-        (is (nil? (store {:source-id "local-tree" :path "../outside.txt" :overlay nil})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"traverse|escapes|Invalid"
+                              (store {:source-id "local-tree" :path "../outside.txt" :overlay nil})))
         (finally
           (Files/deleteIfExists file-path)
           (Files/deleteIfExists sub-dir)
@@ -251,9 +252,9 @@
                        conj
                        {:kind :linter_rule
                         :id "clippy-unwrap-used-conflict"
-                        :target :clippy
-                        :rule "clippy::unwrap_used"
-                        :fragment {:lint_levels {"unwrap_used" :warn}}})
+                        :tool :clippy
+                        :rule_id "clippy.unwrap_used"
+                        :fragment {:lints {"unwrap_used" :warn}}})
             res (verify/verify (assoc project :skill conflicting-skill)
                                {:source-store {"rust-guide" {"docs/errors.md" rust-doc-content}}
                                 :ablation-policy :off
@@ -293,13 +294,13 @@
               parsed-json (json/parse-string json-str true)]
           (is (= 2 (get-in report [:summary :total])))
           (is (= :prose (:node_kind prose-pair)))
-          (is (= {"frontier" :cue "small" :full} (:profile_modes prose-pair)))
-          (is (= {"frontier" :cue "small" :full} (:effective_fidelity prose-pair)))
+          (is (= {"frontier" :cue "standard" :full} (:profile_modes prose-pair)))
+          (is (= {"frontier" :cue "standard" :full} (:effective_fidelity prose-pair)))
           (is (= "Prefer Result propagation over unwrap()." (:cue prose-pair)))
           (is (= 2 (count (:reasons prose-pair))))
           (is (= :linter_rule (:node_kind linter-pair)))
           (is (= :agent_reason (:skill_projection linter-pair)))
-          (is (= :clippy (get-in linter-pair [:linter_rule :target])))
+          (is (= :clippy (get-in linter-pair [:linter_rule :tool])))
           (is (string/includes? human "avoid-unwrap [cite -> rust-guide:docs/errors.md]"))
           (is (string/includes? human "skill_projection: agent_reason"))
           (is (string/includes? human "reason [maintainer]: Pinned against rust-guide section 1."))

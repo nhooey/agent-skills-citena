@@ -1,24 +1,23 @@
 # agent-skills-citena specification
 
-This document defines the language-agnostic skill manifest, linter-fragment compiler, fidelity ladder, ablation ledger, and offline CLI contract for `agent-skills-citena`.
+This document defines the language-agnostic skill manifest, `norma` v`1.0` check-fragment emitter, fail-closed `effective-enforcement.yaml` consumer, model-tier fidelity ladder, ablation ledger, and offline CLI contract for `agent-skills-citena`.
 It layers skill-specific semantics on top of `citena`'s `spec/SPEC.md`.
-All UTF-8 decoding, byte indexing, AST container slicing, RFC 8785 JCS canonical JSON, 4-state plus `unanchored` drift classification, `watch` gap detection, `citena.privacy` redaction, and `synth.lock.yaml` verification rules are inherited verbatim from `citena`.
+All UTF-8 decoding, byte indexing, AST container slicing, RFC 8785 JCS canonical JSON digests, 4-state plus `unanchored` drift classification, `watch` gap detection, `citena.privacy` redaction, and `synth.lock.yaml` verification rules are inherited verbatim from `citena`.
 Any compliant implementation must produce byte-for-byte identical outputs across `spec/fixtures/` and conform to the offline Draft 2020-12 JSON Schemas exported by `agent-skills-citena schema export` (published as `packages.<system>.schemas`).
 
 ## Hybrid B skill manifest (`skill.yaml`)
 
-A skill project declares a Hybrid B manifest in `skill.yaml` (or `skill.yml` / `skill.json`) combining a skill-specific outer envelope with a standard `citena` IR document body.
+A skill project declares a Hybrid B manifest in `skill.yaml` combining a skill-specific outer envelope with a standard `citena` IR document body.
 
 ### Outer envelope fields
 
-| Field | Required | Contract |
-| --- | --- | --- |
-| `schema_version` | Yes | Must equal `1` |
-| `frontmatter` | Yes | Closed map with `name`, `description`, and optional `tags` and `applies_to` |
-| `profile_defs` | Yes | Map from non-empty profile name to `{description?, default_mode?, model_tier?}` |
-| `hook_triggers` | No | Vector of allowlisted linter target names (`ruff`, `shellcheck`, `clippy`, `clj-kondo`, `statix`, `golangci-lint`) |
+| Field            | Required | Contract                                                                        |
+| ---------------- | -------- | ------------------------------------------------------------------------------- |
+| `schema_version` | Yes      | Must equal `1`                                                                  |
+| `frontmatter`    | Yes      | Closed map with `name`, `description`, and optional `tags` and `applies_to`     |
+| `profile_defs`   | Yes      | Map from non-empty profile name to `{description?, default_mode?, model_tier?}` |
 
-The outer envelope (`frontmatter`, `profile_defs`, `hook_triggers`) is stripped before handing the inner IR document (`id`, `title`, `description`, `tags`, `citations`, `extensions`, `nodes`) to `citena.api`.
+The outer envelope (`frontmatter`, `profile_defs`) is stripped before handing the inner IR document (`id`, `title`, `description`, `tags`, `citations`, `extensions`, `nodes`) to `citena.api`.
 
 ### Skill-layer IR node extensions
 
@@ -28,58 +27,63 @@ Every IR node accepts three skill-layer extension keys registered via `citena`'s
 - **`profile_modes`:** map from declared profile name to `full`, `cue`, or `omit`.
 - **`model_absorbed`:** boolean marking foundational concepts that frontier and smaller models already know without prompt reminder.
 
-Closed Draft 2020-12 JSON Schemas are exported for `ablation-details`, `check-fragments`, `effective-enforcement`, `linter-rule`, and `skill`.
+Closed Draft 2020-12 JSON Schemas are exported for the skill-owned artifacts `ablation-details`, `linter-rule`, and `skill`.
+The `check-fragments` and `effective-enforcement` v`1.0` schemas are owned by `norma` and verified cross-repo in `nix flake check`.
 
-## `linter_rule` leaf nodes and `skill_projection`
+## `linter_rule` leaf nodes and `norma` v`1.0` `check-fragments.yaml`
 
-`linter_rule` is a custom IR leaf node registered via `citena`'s `:leaf-handlers` seam for rules enforced by deterministic linters.
+`linter_rule` is a custom IR leaf node registered via `citena`'s `:leaf-handlers` seam for rules enforced by deterministic tools.
+Native tool configuration compilation (`ruff.toml`, `.golangci.yaml`, `.shellcheckrc`, etc.) is owned exclusively by `norma`; `agent-skills-citena` emits strictly `linters/check-fragments.yaml`.
 
-### Phase 1 target allowlist and emitted files
+### Reconciled built-in tool fragment schemas
 
-| Target | Fragment fields | Emitted files under `linters/` |
-| --- | --- | --- |
-| `ruff` | `select`, `ignore`, `per_file_ignores`, `options` | `ruff.toml` |
-| `shellcheck` | `enable`, `disable`, `severity`, `shell`, `external_sources` | `.shellcheckrc`, `shellcheck.flags` |
-| `clippy` | `lint_levels`, `config` | `clippy-lints.toml`, `clippy.flags`, `clippy.toml` (when `config` is non-empty) |
-| `clj-kondo` | `linters`, `config` | `clj-kondo.edn` |
-| `statix` | `disabled`, `ignore` | `statix.toml` |
-| `golangci-lint` | `default`, `enable`, `disable`, `settings`, `exclusions_presets`, `formatters_enable`, `formatters_settings` | `.golangci.yaml` |
+| Tool            | Closed `fragment` keys                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `ruff`          | `select`, `ignore`, `extend_select`, `per_file_ignores`, `options`                         |
+| `shellcheck`    | `enable`, `disable`, `severity`, `dialect`, `external_sources`, `source_path`              |
+| `clippy`        | `lints`, `config`                                                                          |
+| `clj-kondo`     | `linters`, `config`                                                                        |
+| `statix`        | `disabled`, `ignore`                                                                       |
+| `golangci-lint` | `default`, `enable`, `disable`, `settings`, `exclusions`, `formatters`                     |
+| `rumdl`         | `enable`, `disable`, `config`                                                              |
+| `ast-grep`      | `language`, `rule`, `message`, `severity`, `fix`, `note`, `files`, `ignores`               |
+| `command-guard` | `parser`, `action`, `match`, `deny_commands`, `deny_patterns`, `allow_commands`, `message` |
+| `rubric-bundle` | `rubric`, `verdict_schema`                                                                 |
 
-Every `linter_rule` node declares `id`, `target`, `rule`, and target-typed `fragment`, plus optional `cost_class` (`fast | medium | slow`, default `fast`), `scope` (`file | project | workspace | diff`, default `file`), `autofixable` (default `false`), and `skill_projection` (`omit | rule_name | agent_reason`, shipped default `omit`).
+Every `linter_rule` node declares `id`, `tool`, `rule_id` (`^[a-z][a-z0-9._:/-]*$`), and tool-typed `fragment`, plus optional `check_kind` (`linter_rule | ast_pattern | command_guard | custom`), `determinism` (`deterministic | bounded_nondeterministic | probabilistic`), `sandbox_safe` (default `true`), `cost_class` (`instant | fast | medium | slow`, default `fast`), `scope` (`file | changed_files | package | repo`, default `file`), `supports_scopes`, `canonical_tools`, `autofix` (`safe | unsafe | none`), `default_placement`, `description`, `provenance_ref`, and `skill_projection` (`omit | rule_name | agent_reason`, shipped default `omit`).
 
 ### `skill_projection` rules
 
+`skill_projection` stays strictly inside `skill.yaml` and never appears in `check-fragments.yaml`.
 Each active `linter_rule` projects into `SKILL.md` according to its effective `skill_projection`:
 
 - **`omit`:** emits no Markdown into `SKILL.md`; when every child of an enclosing `section` projects to nothing, the empty heading collapses recursively.
-- **`rule_name`:** emits a single compact bullet `- \`<rule>\``.
+- **`rule_name`:** emits a single compact bullet `- \`<rule_id>\``.
 - **`agent_reason`:** emits each `:agent`-audience reason as `- <text>`; declaring `skill_projection: agent_reason` without at least one `:agent` reason fails closed with `linters/missing-agent-reason`.
 
-### Conflict detection and `hook_triggers`
+### Canonical `check-fragments.yaml` and conflict detection
 
-- Merging two active `linter_rule` nodes with the same `(target, rule)` and different `fragment` values fails closed with `linters/conflict` (exit `1`).
-- Target-specific conflicts—such as overlapping Ruff `select` and `ignore`, overlapping ShellCheck `enable` and `disable`, or conflicting scalar options—also fail closed with `linters/conflict` (exit `1`).
-- When `hook_triggers` is non-empty, `linters/hook-triggers.json` is emitted with sorted allowlisted target names (`{"schema_version": 1, "targets": [...]}`) and never embeds shell commands.
+- Whenever a skill contains active `linter_rule` nodes, the compiler emits `linters/check-fragments.yaml` conforming strictly to `norma` v`1.0` (`schema_version: "1.0"`, `catalog_id`, `provenance_ref`, `checks[]`).
+- Merging two active `linter_rule` nodes with the same `rule_id` and different `(tool, fragment)` values fails closed with `linters/conflict` (exit `1`).
 
-## Neutral `check-fragments.json` and `--enforcement`
+### Fail-closed `effective-enforcement.yaml` (`--enforcement`)
 
-### Neutral `check-fragments.json`
+An optional `--enforcement <file>` input is validated strictly fail-closed against `norma` v`1.0` `effective-enforcement` (invalid documents, v1 `rules[]` files, or flat maps exit `2`).
+A rule is treated as **blocking/enforced** if and only if `rule_summary[rule_id]` satisfies all four invariants:
 
-Whenever a skill or composed skill set contains active `linter_rule` nodes, the compiler emits `linters/check-fragments.json` conforming to `:skill/CheckFragments`.
-Entries are sorted canonically by `(target, rule, id)` and include `id`, `target`, `rule`, `cost_class`, `scope`, `autofixable`, `skill_projection`, `fragment`, and optional sorted `tags` and `traces_to`.
+1. `wiring_status == "verified"`
+2. `highest_strength == "deterministic"`
+3. `fail_policy == "fail_closed"`
+4. `enforced_buckets` includes `"in_loop"`, `"local_vcs"`, or `"nix_check"`
 
-### Effective enforcement override (`--enforcement`)
-
-An optional `--enforcement <file>` input conforming to `:skill/EffectiveEnforcement` (or a flat `{rule -> mode}` map) adjusts Markdown projection without altering emitted linter configs:
-
-- **Blocking enforcement (`enforced`, `blocking`, `pre-tool`, `post-edit`, `pre-commit`, `ci`, `error`, `warning`):** compresses a `full`-mode node that defines `cue` down to `cue`.
-- **Non-blocking or disabled enforcement (`off`, `periodic`, `none`, `disabled`):** promotes an `omit`-projected `linter_rule` that carries `:agent` reasons to `agent_reason` so conceptual guidance stays visible in `SKILL.md` while the linter is not blocking.
+- **Verified deterministic fail-closed enforcement:** compresses a `full`-mode node that defines `cue` down to `cue`.
+- **Unverified, `fail_open`, non-deterministic, or non-active enforcement:** retains full conceptual prose and promotes an `omit`-projected `linter_rule` with `:agent` reasons to `agent_reason`.
 
 ## 3-level fidelity ladder, `model_absorbed`, and `complete` handbook
 
 ### Fidelity resolution
 
-Every node resolves per declared profile (shipped defaults: `legacy`, `small`, `frontier`) to one of three modes:
+Every node resolves per declared profile (shipped defaults: `compact`, `standard`, `frontier`) to one of three modes:
 
 1. **`full`:** renders the full node body.
 2. **`cue`:** substitutes `cue` for `body` during the IR pre-pass prior to `{{ref:id}}` interpolation and heading rebasing.
@@ -91,12 +95,12 @@ Invariants enforced fail-closed during validation:
 - Referencing an undeclared profile in `profile_modes` or `--profile` fails with `skill/unknown-profile` or `profiles/unknown-profile`.
 - Setting `model_absorbed: true` omits the node from all AI profiles while preserving it at `full` fidelity in the built-in `complete` handbook view.
 - Omitting a container omits its entire subtree top-down.
-- Building with `--all-profiles` emits `profiles/<profile>/SKILL.md` for each configured AI profile and rejects profile-conditional `linter_rule` divergence with `emit/profile-conditional-linter-divergence`.
+- Building with `--all-profiles` emits `SKILL.md` (`frontier`) plus `model-tiers/<tier>.md` (prefixed with `<!-- tier: <tier> -->`) for non-primary tiers, and rejects profile-conditional `linter_rule` divergence with `emit/profile-conditional-linter-divergence`.
 
 ### Non-pruning `complete` `handbook.md` and Profile Coverage Matrix
 
 - `handbook.md` is rendered under the built-in non-pruning `complete` profile, preserving `model_absorbed` and `profile_modes`-pruned nodes at `full` fidelity while continuing to exclude declared `rejected`, `superseded`, and `omitted` nodes.
-- `rationale.md` appends a deterministic `## Profile coverage matrix` GFM table comparing `complete`, every configured AI profile in canonical order (`legacy`, `small`, `frontier`, then custom profiles sorted lexicographically), and `linters`.
+- `rationale.md` appends a deterministic `## Profile coverage matrix` GFM table comparing `complete`, every configured AI profile in canonical order (`compact`, `standard`, `frontier`, then custom profiles sorted lexicographically), and `linters`.
 
 ## Ablation ledger staleness and executable observations
 
@@ -112,32 +116,30 @@ Freshness and quality checks run strictly offline with zero wall-clock calls:
 
 ### `ablation_policy` modes
 
-| Policy | Behavior | Exit code on stale or missing ledger |
-| --- | --- | --- |
-| `warn` (default) | Emits structured warnings without failing verification | `0` |
-| `strict` (`--strict-ablation`) | Escalates missing, stale, expired, changed, inconclusive, or regressed ledgers to failures | `1` |
-| `off` | Skips ablation ledger gating | `0` |
-
-### Executable observation parity
-
-`verify` summarizes executable observation parity across `observation` IR leaves, 4-state `verification_status` counts (`verified`, `partial`, `unverified`, `unsupported`), and unified `release_range` evaluations (`since`, `changed_in`, `differs_in`, `fails_in`).
+| Policy                         | Behavior                                                                                   | Exit code on stale or missing ledger |
+| ------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------ |
+| `warn` (default)               | Emits structured warnings without failing verification                                     | `0`                                  |
+| `strict` (`--strict-ablation`) | Escalates missing, stale, expired, changed, inconclusive, or regressed ledgers to failures | `1`                                  |
+| `off`                          | Skips ablation ledger gating                                                               | `0`                                  |
 
 ## Output layout and filename conventions
 
-Agent-facing skill documents use uppercase `SKILL.md` with canonical sorted YAML 1.2 frontmatter, while maintainer, audit, handbook, and linter outputs use lowercase filenames:
+Agent-facing skill documents use uppercase `SKILL.md` with canonical sorted YAML 1.2 frontmatter, while tier overlays, metadata, handbook, and check catalogs use lowercase filenames:
 
-- **Direct CLI `build` layout:** `SKILL.md` (or `profiles/<profile>/SKILL.md` under `--all-profiles`), `rationale.md`, `provenance.yaml`, `handbook.md`, and `linters/*`.
+- **Direct CLI `build` layout:** `SKILL.md`, optional `model-tiers/<tier>.md` under `--all-profiles`, `rationale.md`, `provenance.yaml`, `handbook.md`, and `linters/check-fragments.yaml`.
 - **Partitioned Nix bundle layout (`mkSkillBundle`):**
-  - `$out/skills/<name>/SKILL.md` (strictly agent-facing; never contains `rationale.md`, `provenance.yaml`, `handbook.md`, or `linters/`).
-  - `$out/profiles/<profile>/skills/<name>/SKILL.md` (when `allProfiles = true`).
+  - `$out/skills/<name>/SKILL.md` (always `frontier`; strictly agent-facing; never contains `rationale.md`, `provenance.yaml`, `handbook.md`, or `linters/`).
+  - `$out/skills/<name>/model-tiers/<tier>.md` (when `allProfiles = true`).
   - `$out/meta/<name>/{rationale.md,provenance.yaml,handbook.md}`.
-  - `$out/linters/<name>/*`.
+  - `$out/linters/<name>/check-fragments.yaml` (when check rules exist, exposed via `passthru.checkFragments` and omitted from `passthru` when absent).
 
-## Offline CLI exit-code truth table
+## Offline CLI formats and exit-code truth table
 
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Success (including `ablation_policy: warn` warnings without `--strict-ablation`) |
-| `1` | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, `synth.lock.yaml` mismatch, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
-| `2` | CLI usage error, invalid manifest or schema input, or path/symlink containment violation |
-| `3` | Unexpected I/O error or external `synth --cmd` execution failure |
+Every CLI command supports `--format human | yaml | json`.
+
+| Exit code | Meaning                                                                                                                                                                                   |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Success (including `ablation_policy: warn` warnings without `--strict-ablation`)                                                                                                          |
+| `1`       | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, corrupt or mismatched `synth.lock.yaml`, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
+| `2`       | CLI usage error, invalid manifest or schema input (including invalid `--enforcement` files), or path/symlink containment violation                                                        |
+| `3`       | Unexpected I/O error or external `synth --cmd` execution failure                                                                                                                          |

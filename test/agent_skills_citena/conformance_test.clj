@@ -29,9 +29,7 @@
 (def ^:private default-fixtures-dir "spec/fixtures")
 
 (def ^:private default-ledger-candidates
-  ["ledger.yaml" "ledger.yml" "ledger.json"
-   "ablation.yaml" "ablation.yml" "ablation.json"
-   "ablation-ledger.yaml" "ablation-ledger.yml" "ablation-ledger.json"])
+  ["ledger.yaml" "ablation.yaml" "ablation-ledger.yaml"])
 
 (defn- discover-fixture-dirs
   [fixtures-dir]
@@ -70,9 +68,8 @@
   [^File dir case-spec]
   (when-let [rel (:enforcement_file case-spec)]
     (let [f (io/file dir rel)
-          parsed (json/parse-string (slurp f :encoding "UTF-8") true)
-          decoded (schema/decode :skill/EffectiveEnforcement parsed)
-          validated (schema/validate :skill/EffectiveEnforcement decoded)]
+          parsed (yaml/parse-string (slurp f :encoding "UTF-8"))
+          validated (result/bind parsed schema/validate-norma-effective-enforcement)]
       (when (result/err? validated)
         (throw (ex-info (str "Invalid enforcement fixture " (.getPath f))
                         {:errors (:errors validated)})))
@@ -130,12 +127,10 @@
               enforced-res (api/build raw-project {:profile (:profile case-spec)
                                                    :enforcement enforcement
                                                    :as-of (:as_of case-spec)})
-              composed-res (api/compose-linters [raw-project] {})
               verify-res (api/verify raw-project {:strict? true
                                                   :as-of (:as_of case-spec)})]
           (is (result/ok? build-res) (pr-str (:errors build-res)))
           (is (result/ok? enforced-res) (pr-str (:errors enforced-res)))
-          (is (result/ok? composed-res) (pr-str (:errors composed-res)))
           (is (result/ok? verify-res) (pr-str (:errors verify-res)))
           (when (result/ok? build-res)
             (let [files (get-in build-res [:value :files])]
@@ -164,20 +159,20 @@
             (let [files (get-in build-res [:value :files])]
               (is (= (vec (sort (:expected_files case-spec))) (vec (keys files)))
                   (str label " emitted files"))
-              (check-contains label "profiles/legacy/SKILL.md"
-                              (get files "profiles/legacy/SKILL.md")
-                              (:legacy_contains case-spec))
-              (check-not-contains label "profiles/legacy/SKILL.md"
-                                  (get files "profiles/legacy/SKILL.md")
-                                  (:legacy_not_contains case-spec))
-              (check-contains label "profiles/small/SKILL.md"
-                              (get files "profiles/small/SKILL.md")
-                              (:small_contains case-spec))
-              (check-contains label "profiles/frontier/SKILL.md"
-                              (get files "profiles/frontier/SKILL.md")
+              (check-contains label "model-tiers/compact.md"
+                              (get files "model-tiers/compact.md")
+                              (:compact_contains case-spec))
+              (check-not-contains label "model-tiers/compact.md"
+                                  (get files "model-tiers/compact.md")
+                                  (:compact_not_contains case-spec))
+              (check-contains label "model-tiers/standard.md"
+                              (get files "model-tiers/standard.md")
+                              (:standard_contains case-spec))
+              (check-contains label "SKILL.md"
+                              (get files "SKILL.md")
                               (:frontier_contains case-spec))
-              (check-not-contains label "profiles/frontier/SKILL.md"
-                                  (get files "profiles/frontier/SKILL.md")
+              (check-not-contains label "SKILL.md"
+                                  (get files "SKILL.md")
                                   (:frontier_not_contains case-spec))
               (check-contains label "handbook.md"
                               (get files "handbook.md")
@@ -328,8 +323,7 @@
                                               :as-of (:as_of case-spec)})
             api-enforced (api/build raw-project {:profile (:profile case-spec)
                                                  :enforcement enforcement
-                                                 :as-of (:as_of case-spec)})
-            api-composed (api/compose-linters [raw-project] {})]
+                                                 :as-of (:as_of case-spec)})]
         (assert-build-parity!
          (str label " [build]")
          bin-path dir
@@ -345,11 +339,6 @@
           "--enforcement" (.getPath (io/file dir (:enforcement_file case-spec)))
           "--as-of" (:as_of case-spec)]
          (get-in api-enforced [:value :files]))
-        (assert-build-parity!
-         (str label " [compose-linters]")
-         bin-path dir
-         ["compose-linters" "--in" (.getPath dir)]
-         (get-in api-composed [:value :files]))
         (let [v-res (exec-bin [bin-path "verify" "--project" (.getPath dir)
                                "--strict" "--as-of" (:as_of case-spec) "--format" "json"])
               v-json (json/parse-string (:out v-res) true)]

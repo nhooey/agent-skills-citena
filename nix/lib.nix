@@ -1,13 +1,4 @@
 let
-  allowedHookTriggers = [
-    "ruff"
-    "shellcheck"
-    "clippy"
-    "clj-kondo"
-    "statix"
-    "golangci-lint"
-  ];
-
   renderSourceArgs =
     lib: sources:
     lib.concatMapStringsSep " " (id: "--source ${lib.escapeShellArg "${id}=${sources.${id}}"}") (
@@ -17,6 +8,14 @@ let
   optionalFlag =
     lib: flag: val:
     lib.optionalString (val != null) "${flag} ${lib.escapeShellArg "${val}"}";
+
+  detectCheckFragments =
+    src:
+    let
+      manifestPath = "${src}/skill.yaml";
+    in
+    builtins.pathExists manifestPath
+    && builtins.match ".*linter_rule.*" (builtins.readFile manifestPath) != null;
 
   mkSkillBundle =
     {
@@ -30,9 +29,12 @@ let
       enforcement ? null,
       asOf ? null,
       includeProfileMetadata ? false,
+      hasCheckFragments ? null,
     }:
     let
       inherit (pkgs) lib;
+      effectiveHasCheckFragments =
+        if hasCheckFragments != null then hasCheckFragments else detectCheckFragments src;
       sourceFlags = renderSourceArgs lib sources;
       buildFlags = lib.concatStringsSep " " (
         lib.filter (s: s != "") [
@@ -52,21 +54,16 @@ let
         mkdir -p "$work/raw"
         ${lib.escapeShellArg "${agent-skills-citena}/bin/agent-skills-citena"} build ${buildFlags}
 
-        ${
-          if allProfiles then
-            ''
-              for pdir in "$work/raw/profiles"/*; do
-                pname="$(basename "$pdir")"
-                mkdir -p "$out/profiles/$pname/skills/${name}"
-                cp "$pdir/SKILL.md" "$out/profiles/$pname/skills/${name}/SKILL.md"
-              done
-            ''
-          else
-            ''
-              mkdir -p "$out/skills/${name}"
-              cp "$work/raw/SKILL.md" "$out/skills/${name}/SKILL.md"
-            ''
-        }
+        mkdir -p "$out/skills/${name}"
+        cp "$work/raw/SKILL.md" "$out/skills/${name}/SKILL.md"
+
+        if [ -d "$work/raw/model-tiers" ]; then
+          mkdir -p "$out/skills/${name}/model-tiers"
+          shopt -s nullglob
+          for tier_file in "$work/raw/model-tiers"/*.md; do
+            cp "$tier_file" "$out/skills/${name}/model-tiers/$(basename "$tier_file")"
+          done
+        fi
 
         mkdir -p "$out/meta/${name}"
         for meta_file in rationale.md provenance.yaml handbook.md; do
@@ -80,6 +77,13 @@ let
           shopt -s dotglob nullglob
           cp -r "$work/raw/linters/"* "$out/linters/${name}/"
         fi
+
+        ${lib.optionalString effectiveHasCheckFragments ''
+          if [ ! -f "$out/linters/${name}/check-fragments.yaml" ]; then
+            printf 'Expected check-fragments.yaml for skill %s\n' ${lib.escapeShellArg name} >&2
+            exit 1
+          fi
+        ''}
       '';
     in
     assert !(profile != null && allProfiles);
@@ -87,6 +91,9 @@ let
       passthru = {
         skillName = name;
         skillSrc = src;
+      }
+      // lib.optionalAttrs effectiveHasCheckFragments {
+        checkFragments = "${drv}/linters/${name}/check-fragments.yaml";
       };
     });
 
@@ -131,118 +138,9 @@ let
       ${lib.escapeShellArg "${agent-skills-citena}/bin/agent-skills-citena"} verify ${verifyFlags}
       printf 'ok\n' > "$out"
     '';
-
-  composeLinterFragments =
-    {
-      pkgs,
-      agent-skills-citena,
-      skills,
-      name ? "composed-linters",
-      enforcement ? null,
-    }:
-    let
-      inherit (pkgs) lib;
-      inFlags = lib.concatMapStringsSep " " (
-        s:
-        let
-          target = s.skillSrc or s;
-        in
-        "--in ${lib.escapeShellArg "${target}"}"
-      ) skills;
-      composeFlags = lib.concatStringsSep " " (
-        lib.filter (s: s != "") [
-          inFlags
-          (optionalFlag lib "--enforcement" enforcement)
-          "--out \"$out\""
-        ]
-      );
-    in
-    assert builtins.isList skills && skills != [ ];
-    pkgs.runCommand name { } ''
-      set -euo pipefail
-      ${lib.escapeShellArg "${agent-skills-citena}/bin/agent-skills-citena"} compose-linters ${composeFlags}
-    '';
-
-  mkHookTriggers =
-    {
-      pkgs,
-      lintersDir,
-      triggers,
-      name ? "skill-hook-triggers",
-      useLintersSubdir ? true,
-    }:
-    let
-      inherit (pkgs) lib;
-      invalidTriggers = builtins.filter (t: !(builtins.elem t allowedHookTriggers)) triggers;
-      cfgDir = if useLintersSubdir then "${lintersDir}/linters" else "${lintersDir}";
-      wrapperBuilders = {
-        ruff = pkgs.writeShellApplication {
-          name = "skill-hook-ruff";
-          runtimeInputs = [ pkgs.ruff ];
-          text = ''
-            exec ruff check --config ${lib.escapeShellArg "${cfgDir}/ruff.toml"} "$@"
-          '';
-        };
-        clj-kondo = pkgs.writeShellApplication {
-          name = "skill-hook-clj-kondo";
-          runtimeInputs = [ pkgs.clj-kondo ];
-          text = ''
-            exec clj-kondo --config ${lib.escapeShellArg "${cfgDir}/clj-kondo.edn"} --lint "$@"
-          '';
-        };
-        shellcheck = pkgs.writeShellApplication {
-          name = "skill-hook-shellcheck";
-          runtimeInputs = [ pkgs.shellcheck ];
-          text = ''
-            mapfile -t flags < ${lib.escapeShellArg "${cfgDir}/shellcheck.flags"}
-            exec shellcheck "''${flags[@]}" "$@"
-          '';
-        };
-        clippy = pkgs.writeShellApplication {
-          name = "skill-hook-clippy";
-          runtimeInputs = [
-            pkgs.cargo
-            pkgs.clippy
-          ];
-          text = ''
-            mapfile -t flags < ${lib.escapeShellArg "${cfgDir}/clippy.flags"}
-            if [ -f ${lib.escapeShellArg "${cfgDir}/clippy.toml"} ]; then
-              export CLIPPY_CONF_DIR=${lib.escapeShellArg "${cfgDir}"}
-            fi
-            exec cargo clippy -- "''${flags[@]}" "$@"
-          '';
-        };
-        statix = pkgs.writeShellApplication {
-          name = "skill-hook-statix";
-          runtimeInputs = [ pkgs.statix ];
-          text = ''
-            exec statix check -c ${lib.escapeShellArg "${cfgDir}/statix.toml"} "$@"
-          '';
-        };
-        golangci-lint = pkgs.writeShellApplication {
-          name = "skill-hook-golangci-lint";
-          runtimeInputs = [ pkgs.golangci-lint ];
-          text = ''
-            exec golangci-lint run --config ${lib.escapeShellArg "${cfgDir}/.golangci.yaml"} "$@"
-          '';
-        };
-      };
-      uniqueTriggers = lib.unique triggers;
-    in
-    assert builtins.isList triggers;
-    assert
-      invalidTriggers == [ ]
-      || throw "Unsupported hook_triggers: ${builtins.concatStringsSep ", " invalidTriggers}";
-    pkgs.symlinkJoin {
-      inherit name;
-      paths = map (t: wrapperBuilders.${t}) uniqueTriggers;
-    };
 in
 {
   inherit
-    allowedHookTriggers
-    composeLinterFragments
-    mkHookTriggers
     mkSkillBundle
     mkSkillCheck
     ;

@@ -5,14 +5,14 @@
 }:
 {
   imports = [
-    inputs.clojure-repl-nix.flakeModules.default
     inputs.devshell.flakeModule
-    inputs.nix-perf.flakeModules.default
+    inputs.nix-dev-modules.flakeModules.default
     inputs.treefmt-nix.flakeModule
   ];
 
   perSystem =
     {
+      config,
       lib,
       pkgs,
       system,
@@ -52,6 +52,23 @@
           ../tools
         ];
       };
+
+      supportsGraal = !(pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isx86_64);
+
+      mkConformanceCheck =
+        {
+          name,
+          pkg,
+        }:
+        pkgs.runCommand "agent-skills-citena-conformance-${name}" {
+          inherit depsCache;
+          agentSkillsCitenaBin = "${pkg}/bin/agent-skills-citena";
+          src = cljSrc;
+          nativeBuildInputs = [
+            pinnedClojure
+            pinnedJdk
+          ];
+        } (builtins.readFile ../tools/check-conformance-cli);
     in
     {
       clojureRepl = {
@@ -75,6 +92,28 @@
         };
       };
 
+      nixDevModules = {
+        analysisShell = {
+          enable = true;
+          name = "agent-skills-citena-analysis";
+          languages = [
+            "clojure"
+          ];
+        };
+        devFlakeInputShadowing.enable = true;
+        flakeLockHygiene.enable = true;
+        plansCheck = {
+          enable = true;
+          root = ../.;
+          plansPackage = inputs.declarative-plans.packages.${system}.plans;
+        };
+        treefmtPresets = {
+          enable = true;
+          yaml = true;
+          markdownSentencePerLinePkg = sentencePerLineCheck;
+        };
+      };
+
       checks = {
         citena-pin-parity = pkgs.runCommand "agent-skills-citena-pin-parity" {
           citenaRev = inputs.citena.rev;
@@ -84,25 +123,37 @@
 
         clj-kondo = pkgs.runCommand "agent-skills-citena-clj-kondo" {
           src = cljSrc;
+          citenaKondoExport = "${inputs.citena}/resources/clj-kondo.exports/io.github.nhooey/citena";
           nativeBuildInputs = [ pkgs.clj-kondo ];
         } (builtins.readFile ../tools/check-clj-kondo);
 
-        conformance-jvm = pkgs.runCommand "agent-skills-citena-conformance-jvm" {
-          inherit depsCache;
-          agentSkillsCitenaBin = "${self.packages.${system}.agent-skills-citena-jvm}/bin/agent-skills-citena";
-          src = cljSrc;
-          nativeBuildInputs = [
-            pinnedClojure
-            pinnedJdk
-          ];
-        } (builtins.readFile ../tools/check-conformance-cli);
+        conformance-jvm = mkConformanceCheck {
+          name = "jvm";
+          pkg = self.packages.${system}.agent-skills-citena-jvm;
+        };
+
+        conformance-leyden = mkConformanceCheck {
+          name = "leyden";
+          pkg = self.packages.${system}.agent-skills-citena-leyden;
+        };
 
         nix-hooks = import ../test/nix {
           inherit pkgs;
-          agent-skills-citena = self.packages.${system}.agent-skills-citena-jvm;
+          agent-skills-citena = self.packages.${system}.default;
           skillLib = self.lib;
           fixturesDir = ../spec/fixtures;
         };
+
+        norma-contract = pkgs.runCommand "agent-skills-citena-norma-contract" {
+          agentSkillsCitenaBin = "${self.packages.${system}.default}/bin/agent-skills-citena";
+          fixturesDir = ../spec/fixtures;
+          normaSchemas = inputs.norma.packages.${system}.schemas;
+          normaFixtures = inputs.norma.packages.${system}.conformance-fixtures;
+          nativeBuildInputs = [
+            pkgs.check-jsonschema
+            pkgs.gnugrep
+          ];
+        } (builtins.readFile ../tools/check-norma-contract);
 
         schemas = pkgs.runCommand "agent-skills-citena-schemas-check" {
           inherit depsCache;
@@ -125,6 +176,12 @@
             pinnedJdk
           ];
         } (builtins.readFile ../tools/check-tests);
+      }
+      // lib.optionalAttrs supportsGraal {
+        conformance-graal = mkConformanceCheck {
+          name = "graal";
+          pkg = self.packages.${system}.agent-skills-citena-graal;
+        };
       };
 
       devshells.default = {
@@ -141,6 +198,8 @@
 
         packages = [
           cljPkgs.deps-lock
+          config.treefmt.build.wrapper
+          inputs.declarative-plans.packages.${system}.plans
           pkgs.babashka
           pkgs.check-jsonschema
           pkgs.clj-kondo
@@ -179,23 +238,11 @@
       };
 
       treefmt = {
-        projectRootFile = "flake.nix";
-        programs = {
-          cljfmt.enable = true;
-          nixfmt.enable = true;
-          rumdl-check.enable = true;
-          yamlfmt.enable = true;
-        };
-        settings = {
-          global.excludes = [
-            "spec/fixtures/**"
-            "test/nix/samples/**"
-          ];
-          formatter.markdown-sentence-per-line = {
-            command = lib.getExe sentencePerLineCheck;
-            includes = [ "*.md" ];
-          };
-        };
+        programs.cljfmt.enable = true;
+        settings.global.excludes = [
+          "spec/fixtures/**"
+          "test/nix/samples/**"
+        ];
       };
     };
 }

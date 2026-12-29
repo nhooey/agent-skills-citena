@@ -1,0 +1,14 @@
+schema_version: "1.0"
+targets: {}
+rule_summary:
+  ruff.b006:
+    highest_strength: deterministic
+    enforced_buckets:
+      - periodic
+    wiring_status: unverified
+    fail_policy: fail_open
+    has_non_bypassable_anchor: false
+    capability_gaps: []
+    bypass_surfaces: []
+capability_gaps: []
+bypass_surfaces: []

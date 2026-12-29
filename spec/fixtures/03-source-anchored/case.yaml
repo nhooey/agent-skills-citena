@@ -21,9 +21,7 @@ expected_pairs_count: 3
 expected_files:
   - SKILL.md
   - handbook.md
-  - linters/check-fragments.json
-  - linters/hook-triggers.json
-  - linters/statix.toml
+  - linters/check-fragments.yaml
   - provenance.yaml
   - rationale.md
 skill_contains:

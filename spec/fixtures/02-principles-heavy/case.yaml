@@ -4,20 +4,22 @@ as_of: "2026-05-01T00:00:00Z"
 all_profiles: true
 expected_exit: 0
 expected_files:
+  - SKILL.md
   - handbook.md
-  - profiles/frontier/SKILL.md
-  - profiles/legacy/SKILL.md
-  - profiles/small/SKILL.md
+  - model-tiers/compact.md
+  - model-tiers/standard.md
   - provenance.yaml
   - rationale.md
-legacy_contains:
+compact_contains:
+  - "<!-- tier: compact -->"
   - "Separate pure decision logic from effectful I/O boundaries"
   - "Return structured result envelopes instead of throwing"
   - "Builds stay deterministic and offline."
-legacy_not_contains:
+compact_not_contains:
   - "Prefer immutable values over mutating shared collections"
   - "process-wide mutable singleton"
-small_contains:
+standard_contains:
+  - "<!-- tier: standard -->"
   - "Keep decision logic pure; isolate I/O in a thin shell."
   - "Return structured errors as values rather than throwing."
 frontier_contains:

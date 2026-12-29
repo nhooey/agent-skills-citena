@@ -26,7 +26,7 @@ let
     name = "hygiene-linter-pilot";
     src = pilot01Src;
     profile = "frontier";
-    enforcement = "${pilot01Src}/enforcement.json";
+    enforcement = "${pilot01Src}/effective-enforcement.yaml";
   };
 
   bundle02 = skillLib.mkSkillBundle {
@@ -65,28 +65,10 @@ let
     sources = pilot03Sources;
     strict = true;
   };
-
-  composedLinters = skillLib.composeLinterFragments {
-    inherit pkgs agent-skills-citena;
-    name = "pilot-composed-linters";
-    skills = [
-      bundle01
-      bundle03
-    ];
-  };
-
-  hookTriggers = skillLib.mkHookTriggers {
-    inherit pkgs;
-    name = "pilot-hook-triggers";
-    lintersDir = composedLinters;
-    triggers = [
-      "ruff"
-      "shellcheck"
-      "clj-kondo"
-      "statix"
-    ];
-  };
 in
+assert bundle01.passthru ? checkFragments;
+assert !(bundle02.passthru ? checkFragments);
+assert bundle03.passthru ? checkFragments;
 pkgs.runCommand "agent-skills-citena-nix-hooks-test" {
   inherit
     bundle01
@@ -96,12 +78,10 @@ pkgs.runCommand "agent-skills-citena-nix-hooks-test" {
     check01
     check02
     check03
-    composedLinters
-    hookTriggers
     ;
-  samplesDir = ./samples;
+  bundle01CheckFragments = bundle01.passthru.checkFragments;
+  bundle03CheckFragments = bundle03.passthru.checkFragments;
   nativeBuildInputs = [
     pkgs.gnugrep
-    pkgs.jq
   ];
 } (builtins.readFile ./verify-nix-hooks.sh)

@@ -74,8 +74,7 @@
                  :tags ["rust"]
                  :applies_to ["**/*.rs"]}
    :profile_defs {"frontier" {:default_mode :full}
-                  "small" {:default_mode :cue}}
-   :hook_triggers [:clippy]
+                  "standard" {:default_mode :cue}}
    :nodes [{:kind :section
             :id "error-handling"
             :title "Error Handling"
@@ -84,7 +83,7 @@
                         :body "Return Result values instead of calling unwrap in production code."
                         :cue "Prefer Result propagation over unwrap()."
                         :profile_modes {"frontier" :cue
-                                        "small" :full}
+                                        "standard" :full}
                         :verification_status :verified
                         :reasons [{:audience :agent
                                    :text "Use ? to propagate Result errors."}
@@ -98,16 +97,16 @@
                         :verification_status :unverified}
                        {:kind :linter_rule
                         :id "clippy-unwrap-used"
-                        :target :clippy
-                        :rule "clippy::unwrap_used"
+                        :tool :clippy
+                        :rule_id "clippy.unwrap_used"
                         :cost_class :fast
-                        :scope :project
-                        :autofixable false
+                        :scope :package
+                        :autofix :none
                         :skill_projection :agent_reason
                         :verification_status :verified
                         :reasons [{:audience :agent
                                    :text "Avoid panicking on None or Err."}]
-                        :fragment {:lint_levels {"unwrap_used" :deny}}
+                        :fragment {:lints {"unwrap_used" :deny}}
                         :citations [cit-linter]}]}]})
 
 (defn- sample-project
@@ -147,8 +146,8 @@
                             :profile_defs {"frontier" {:default_mode :full}}
                             :nodes [{:kind :linter_rule
                                      :id "r1"
-                                     :target :ruff
-                                     :rule "E501"
+                                     :tool :ruff
+                                     :rule_id "ruff.e501"
                                      :skill_projection :agent_reason
                                      :fragment {:select ["E501"]}}]}}
           res (api/load-skill bad-proj)]
@@ -190,8 +189,8 @@
                             :profile_defs {"frontier" {:default_mode :full}}
                             :nodes [{:kind :linter_rule
                                      :id "r1"
-                                     :target :ruff
-                                     :rule "E501"
+                                     :tool :ruff
+                                     :rule_id "ruff.e501"
                                      :skill_projection :agent_reason
                                      :fragment {:select ["E501"]}}]}}
           res (api/verify bad-proj {:ablation-policy :off})]
@@ -231,10 +230,10 @@
   (testing "compose applies cue pre-pass and node classifier per profile"
     (let [proj (sample-project)
           frontier (api/compose proj {:profile "frontier"})
-          small (api/compose proj {:profile "small"})
+          standard (api/compose proj {:profile "standard"})
           complete (api/compose proj {:profile "complete"})]
       (is (result/ok? frontier) (pr-str frontier))
-      (is (result/ok? small) (pr-str small))
+      (is (result/ok? standard) (pr-str standard))
       (is (result/ok? complete) (pr-str complete))
       (let [frontier-ids (set (map :id (filter :included? (:records (:value frontier)))))
             complete-ids (set (map :id (filter :included? (:records (:value complete)))))]
@@ -243,66 +242,38 @@
 
   (testing "build emits all standard artifacts, supports --all-profiles, --enforcement, and custom :projectors"
     (let [proj (sample-project)
+          enf {"schema_version" "1.0"
+               "targets" {}
+               "rule_summary" {"clippy.unwrap_used" {"highest_strength" "deterministic"
+                                                     "enforced_buckets" ["periodic"]
+                                                     "wiring_status" "unverified"
+                                                     "fail_policy" "fail_open"
+                                                     "has_non_bypassable_anchor" false
+                                                     "capability_gaps" []
+                                                     "bypass_surfaces" []}}
+               "capability_gaps" []
+               "bypass_surfaces" []}
           single (api/build proj {:profile "frontier"
-                                  :enforcement {"clippy::unwrap_used" :off}
-                                  :projectors [(fn [_ctx] {"extra/custom.txt" "hello\n"})]})]
+                                  :enforcement enf
+                                  :projectors [(fn [_ctx] (result/ok {"extra/custom.txt" "hello\n"}))]})]
       (is (result/ok? single) (pr-str single))
       (let [files (:files (:value single))]
         (is (contains? files "SKILL.md"))
         (is (contains? files "rationale.md"))
         (is (contains? files "provenance.yaml"))
         (is (contains? files "handbook.md"))
-        (is (contains? files "linters/check-fragments.json"))
+        (is (contains? files "linters/check-fragments.yaml"))
         (is (= "hello\n" (get files "extra/custom.txt")))))
 
     (let [proj (sample-project)
           all-res (api/build proj {:all-profiles true})]
       (is (result/ok? all-res) (pr-str all-res))
       (let [files (:files (:value all-res))]
-        (is (contains? files "profiles/frontier/SKILL.md"))
-        (is (contains? files "profiles/small/SKILL.md"))
+        (is (contains? files "SKILL.md"))
+        (is (contains? files "model-tiers/standard.md"))
         (is (contains? files "handbook.md"))
         (is (contains? files "rationale.md"))
         (is (contains? files "provenance.yaml"))))))
-
-(deftest compose-linters-merge-and-conflict-test
-  (let [skill-a {:schema_version 1
-                 :frontmatter {:name "skill-a" :description "Skill A"}
-                 :profile_defs {"frontier" {:default_mode :full}}
-                 :nodes [{:kind :linter_rule
-                          :id "ruff-e501"
-                          :target :ruff
-                          :rule "E501"
-                          :fragment {:select ["E501"]}}]}
-        skill-b {:schema_version 1
-                 :frontmatter {:name "skill-b" :description "Skill B"}
-                 :profile_defs {"frontier" {:default_mode :full}}
-                 :nodes [{:kind :linter_rule
-                          :id "ruff-f401"
-                          :target :ruff
-                          :rule "F401"
-                          :fragment {:select ["F401"]}}]}
-        skill-conflict {:schema_version 1
-                        :frontmatter {:name "skill-c" :description "Skill C"}
-                        :profile_defs {"frontier" {:default_mode :full}}
-                        :nodes [{:kind :linter_rule
-                                 :id "ruff-e501-conflict"
-                                 :target :ruff
-                                 :rule "E501"
-                                 :fragment {:ignore ["E501"]}}]}]
-    (testing "merges multi-skill linter rules deterministically regardless of input order"
-      (let [ab (api/compose-linters [skill-a skill-b])
-            ba (api/compose-linters [skill-b skill-a])]
-        (is (result/ok? ab) (pr-str ab))
-        (is (result/ok? ba) (pr-str ba))
-        (is (= (:files (:value ab)) (:files (:value ba))))
-        (is (contains? (:files (:value ab)) "linters/check-fragments.json"))
-        (is (contains? (:files (:value ab)) "linters/ruff.toml"))))
-
-    (testing "fails fast on conflicting rule fragments across skills"
-      (let [res (api/compose-linters [skill-a skill-conflict])]
-        (is (result/err? res))
-        (is (some #(= :linters/conflict (:code %)) (:errors res)))))))
 
 (deftest synth-plan-and-synth-lock-test
   (let [proj {:skill {:schema_version 1
@@ -347,13 +318,11 @@
       (is (string/includes? (json/generate-string (:value pairs-shown))
                             "/Users/secret/internal/errors.md"))))
 
-  (testing "export-schemas returns all 5 canonical Draft 2020-12 JSON Schemas"
+  (testing "export-schemas returns all 3 canonical Draft 2020-12 skill-owned JSON Schemas"
     (let [res (api/export-schemas)]
       (is (result/ok? res))
       (let [schemas (:value res)]
         (is (= #{"ablation-details.schema.json"
-                 "check-fragments.schema.json"
-                 "effective-enforcement.schema.json"
                  "linter-rule.schema.json"
                  "skill.schema.json"}
                (set (keys schemas))))))))

@@ -5,9 +5,9 @@
 
   Every function performs zero implicit filesystem, clock, or network I/O,
   pre-wires skill-layer `:leaf-handlers`, `:extension-keys`, profile fidelity
-  passes, linter fragment projectors, ablation detail schemas, and `verify`
-  linter checks, while allowing callers to override `:source-store`,
-  `:synthesizer`, `:as-of`, `:show-private`, `:enforcement`,
+  passes, `norma` v`1.0` `check-fragments.yaml` emission, ablation detail
+  schemas, and `verify` linter checks, while allowing callers to override
+  `:source-store`, `:synthesizer`, `:as-of`, `:show-private`, `:enforcement`,
   `:extra-linter-targets`, `:projectors`, and `:policy-checks`."
   (:require
    [agent-skills-citena.ablation :as ablation]
@@ -23,7 +23,7 @@
    [medley.core :as medley]))
 
 (def ^:private skill-manifest-keys
-  [:schema_version :frontmatter :profile_defs :hook_triggers
+  [:schema_version :frontmatter :profile_defs
    :id :title :description :tags :citations :extensions :nodes])
 
 (def ^:private citena-project-keys
@@ -164,7 +164,6 @@
                              (split-ablation-ledgers normalized opts)]
                        _ (profiles/validate-ir-profiles ir profile-defs)
                        _ (linters/validate-linter-rules ir opts)
-                       _ (linters/validate-hook-triggers (:hook_triggers envelope) opts)
                        :let [citena-project (build-citena-project normalized ir other-ledgers)
                              citena-opts (prewired-citena-opts opts)]
                        citena-loaded (citena/load-project citena-project citena-opts)]
@@ -180,14 +179,11 @@
                      :raw-project (assoc normalized :skill manifest)}))))))
 
 (defn- default-linter-check-fn
-  [manifest linter-nodes opts]
-  (let [rules-res (linters/validate-linter-rules linter-nodes opts)
-        triggers-res (linters/validate-hook-triggers (:hook_triggers manifest) opts)
-        errs (vec (concat (when (result/err? rules-res) (:errors rules-res))
-                          (when (result/err? triggers-res) (:errors triggers-res))))]
-    (if (seq errs)
+  [_manifest linter-nodes opts]
+  (let [rules-res (linters/validate-linter-rules linter-nodes opts)]
+    (if (result/err? rules-res)
       (result/ok {:passed? false
-                  :findings (mapv #(assoc % :severity :error) errs)})
+                  :findings (mapv #(assoc % :severity :error) (:errors rules-res))})
       (result/ok {:passed? true
                   :findings []}))))
 
@@ -213,8 +209,8 @@
 (defn verify
   "Runs unified offline skill verification composing manifest/schema checks,
   `citena.api/verify`, `linters/validate-linter-rules`,
-  `linters/validate-hook-triggers`, `ablation/verify-ablation`, and optional
-  caller `:policy-checks` / `:linter-check-fn`.
+  `ablation/verify-ablation`, and optional caller `:policy-checks` /
+  `:linter-check-fn`.
 
   Returns a `citena.result` envelope."
   ([project]
@@ -269,34 +265,41 @@
 
 (defn compose
   "Deterministically composes a skill's IR tree for `:profile` (defaulting to
-  the first configured profile in `profile_defs`) using `profiles` cue
-  pre-pass and `:node-classifier`, `linters/leaf-handlers`, and
-  `citena.api/compose`.
+  `frontier` when present, else the last configured profile in `profile_defs`)
+  using `profiles` cue pre-pass and `:node-classifier`, `linters/leaf-handlers`,
+  and `citena.api/compose`.
 
   Returns a `citena.result` envelope."
   ([project]
    (compose project {}))
   ([project opts]
    (result/let-ok [loaded (load-skill project opts)
-                   :let [profile-defs (:profile-defs loaded)
-                         requested (or (:profile opts)
-                                       (first (profiles/ordered-profile-names profile-defs)))]
+                   valid-enf (if (some? (:enforcement opts))
+                               (schema/validate-norma-effective-enforcement (:enforcement opts))
+                               (result/ok nil))
+                   :let [eff-opts (assoc opts :enforcement valid-enf)
+                         profile-defs (:profile-defs loaded)
+                         ordered (profiles/ordered-profile-names profile-defs)
+                         requested (or (:profile eff-opts)
+                                       (if (some #{profiles/primary-tier-name} ordered)
+                                         profiles/primary-tier-name
+                                         (last ordered)))]
                    pname (profiles/validate-profile-name requested profile-defs)
                    prepassed-ir (profiles/apply-cue-prepass
                                  (:ir loaded)
                                  pname
                                  {:profile-defs profile-defs
-                                  :enforcement (:enforcement opts)})]
+                                  :enforcement valid-enf})]
      (let [classifier (profiles/make-node-classifier
                        pname
                        {:profile-defs profile-defs
-                        :enforcement (:enforcement opts)})
-           citena-opts (assoc (prewired-citena-opts opts)
+                        :enforcement valid-enf})
+           citena-opts (assoc (prewired-citena-opts eff-opts)
                               :node-classifier classifier
                               :ctx (merge {:profile pname
                                            :complete? (profiles/complete-profile? pname)
-                                           :enforcement (:enforcement opts)}
-                                          (:ctx opts)))]
+                                           :enforcement valid-enf}
+                                          (:ctx eff-opts)))]
        (citena/compose (assoc (:citena-project loaded) :ir prepassed-ir)
                        citena-opts)))))
 
@@ -330,9 +333,9 @@
 
 (defn build
   "Composes and emits a deterministic `{:files {relative-path -> utf8-content}}`
-  map (`SKILL.md`, `profiles/<p>/SKILL.md`, `rationale.md`, `provenance.json`,
-  `handbook.md`, `linters/*`, `linters/check-fragments.json`, plus any custom
-  `:projectors`) without writing to disk.
+  map (`SKILL.md`, `model-tiers/<tier>.md`, `rationale.md`, `provenance.yaml`,
+  `handbook.md`, `linters/check-fragments.yaml`, plus any custom `:projectors`)
+  without writing to disk.
 
   Returns a `citena.result` envelope."
   ([project]
@@ -354,44 +357,6 @@
                                     opts)]
          (result/ok {:files final-files}))))))
 
-(defn- normalize-linter-input
-  [idx input opts]
-  (let [s-opts (extra-schema-opts opts)]
-    (cond
-      (and (map? input) (true? (::loaded? input)))
-      (result/ok (:manifest input))
-
-      (and (map? input) (or (contains? input :skill) (contains? input :skill-yaml)))
-      (result/map-error-path (parse-skill-manifest input opts) [:inputs idx])
-
-      (and (map? input) (contains? input :frontmatter))
-      (let [decoded (schema/decode :skill/SkillManifest input s-opts)]
-        (result/map-error-path (schema/validate :skill/SkillManifest decoded s-opts) [:inputs idx]))
-
-      (or (map? input) (sequential? input))
-      (result/ok input)
-
-      :else
-      (result/err :api/invalid-linter-input
-                  "Each compose-linters input must be a skill manifest, loaded skill, IR document, or rule vector"
-                  [:inputs idx]))))
-
-(defn compose-linters
-  "Merges `:linter_rule` nodes across one or more skills deterministically,
-  failing fast on conflicts, and returns `{:files {relative-path -> utf8-content}}`
-  including `linters/check-fragments.json`.
-
-  Returns a `citena.result` envelope."
-  ([inputs]
-   (compose-linters inputs {}))
-  ([inputs opts]
-   (if-not (sequential? inputs)
-     (result/err :api/invalid-linter-inputs "compose-linters expects a sequence of skill inputs")
-     (result/let-ok [normalized (result/collect
-                                 (map-indexed #(normalize-linter-input %1 %2 opts) inputs))
-                     files (linters/compose-linter-fragments normalized opts)]
-       (result/ok {:files files})))))
-
 (defn synth-plan
   "Computes an offline synthesis plan for non-`:fresh` `synthesize` nodes in a
   skill project via `citena.api/synth-plan`.
@@ -408,7 +373,7 @@
   "Runs the caller-supplied `:synthesizer` adapter for non-`:fresh` (or
   `:force? true`) `synthesize` nodes in a skill project via
   `citena.api/synth-lock`, returning the updated validated lock map and
-  canonical `:lock-json`.
+  canonical `:lock-yaml`.
 
   Returns a `citena.result` envelope."
   ([project]
