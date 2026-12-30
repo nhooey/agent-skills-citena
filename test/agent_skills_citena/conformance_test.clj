@@ -185,9 +185,7 @@
                               (:rationale_contains case-spec))))
           (when (result/ok? verify-res)
             (is (= (:expected_exit case-spec) (get-in verify-res [:value :exit_code]))
-                (str label " verify exit_code"))
-            (is (= 1 (get-in verify-res [:value :synth :summary :fresh]))
-                (str label " fresh synth node"))))
+                (str label " verify exit_code"))))
 
         "pilot-source-anchored"
         (let [build-res (api/build raw-project {:profile (:profile case-spec)
@@ -359,7 +357,7 @@
                                "--strict" "--as-of" (:as_of case-spec) "--format" "json"])
               v-json (json/parse-string (:out v-res) true)]
           (assert-eq! (str label " CLI verify exit") (:expected_exit case-spec) (:exit v-res))
-          (assert-eq! (str label " CLI verify synth fresh") 1 (get-in v-json [:synth :summary :fresh]))))
+          (assert-eq! (str label " CLI verify passed?") true (:passed? v-json))))
 
       "pilot-source-anchored"
       (let [api-build (api/build raw-project {:profile (:profile case-spec)

@@ -3,7 +3,8 @@ targets: {}
 rule_summary:
   ruff.b006:
     highest_strength: deterministic
-    enforced_buckets:
+    enforced_buckets: []
+    advisory_buckets:
       - periodic
     wiring_status: unverified
     fail_policy: fail_open

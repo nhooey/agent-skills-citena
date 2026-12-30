@@ -28,3 +28,4 @@ skill_contains:
   - "name: source-anchored-pilot"
   - "Pin HTML documentation sections"
   - "Do not pass `--unsupported-flag`"
+  - "Avoid redundant boolean comparisons in Nix expressions"

@@ -174,6 +174,7 @@
                  "rule_summary"
                  {"rule.verified" {"highest_strength" "deterministic"
                                    "enforced_buckets" ["local_vcs"]
+                                   "advisory_buckets" []
                                    "wiring_status" "verified"
                                    "fail_policy" "fail_closed"
                                    "has_non_bypassable_anchor" true
@@ -181,6 +182,7 @@
                                    "bypass_surfaces" []}
                   "rule.unverified" {"highest_strength" "deterministic"
                                      "enforced_buckets" ["in_loop"]
+                                     "advisory_buckets" []
                                      "wiring_status" "unverified"
                                      "fail_policy" "fail_closed"
                                      "has_non_bypassable_anchor" false
@@ -188,13 +190,15 @@
                                      "bypass_surfaces" []}
                   "rule.fail-open" {"highest_strength" "deterministic"
                                     "enforced_buckets" ["in_loop"]
+                                    "advisory_buckets" []
                                     "wiring_status" "verified"
                                     "fail_policy" "fail_open"
                                     "has_non_bypassable_anchor" false
                                     "capability_gaps" []
                                     "bypass_surfaces" []}
                   "rule.periodic" {"highest_strength" "deterministic"
-                                   "enforced_buckets" ["periodic"]
+                                   "enforced_buckets" []
+                                   "advisory_buckets" ["periodic"]
                                    "wiring_status" "verified"
                                    "fail_policy" "fail_closed"
                                    "has_non_bypassable_anchor" false

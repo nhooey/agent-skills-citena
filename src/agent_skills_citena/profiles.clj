@@ -25,7 +25,7 @@
   #{:omitted :rejected :superseded})
 
 (def ^:private container-kinds
-  #{:section :combine :synthesize})
+  #{:section :combine})
 
 (def ^:private active-deterministic-buckets
   #{"in_loop" "local_vcs" "nix_check"})
@@ -256,7 +256,7 @@
           :full
 
           ;; Inherited `:default_mode :cue` on structural containers or nodes without `:cue`
-          ;; falls back to `:full` so containers and linter rules do not require synthetic cues.
+          ;; falls back to `:full` so containers and linter rules do not require artificial cues.
           (and (nil? explicit)
                (= :cue base-mode)
                (or (contains? container-kinds (:kind node))
@@ -398,7 +398,7 @@
 
 (defn- default-skill-projection
   []
-  (normalize-mode (or (:default_skill_projection (defaults/section :linter)) :omit)))
+  (normalize-mode (or (:default_skill_projection (defaults/section :linter)) :agent_reason)))
 
 (defn- profile-cell-label
   [node pname resolve-opts ancestor-omitted?]

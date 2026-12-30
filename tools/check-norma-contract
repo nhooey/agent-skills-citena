@@ -29,9 +29,9 @@ fi
 check-jsonschema --schemafile "${cf_schema}" "${out01}/linters/check-fragments.yaml"
 check-jsonschema --schemafile "${cf_schema}" "${out03}/linters/check-fragments.yaml"
 
-# Ensure skill_projection never leaks into check-fragments.yaml.
-if grep -q 'skill_projection' "${out01}/linters/check-fragments.yaml" "${out03}/linters/check-fragments.yaml"; then
-  printf 'Forbidden skill_projection leaked into check-fragments.yaml\n' >&2
+# Ensure skill_projection and universal_enforcement never leak into check-fragments.yaml.
+if grep -Eq 'skill_projection|universal_enforcement' "${out01}/linters/check-fragments.yaml" "${out03}/linters/check-fragments.yaml"; then
+  printf 'Forbidden skill-layer field leaked into check-fragments.yaml\n' >&2
   exit 1
 fi
 

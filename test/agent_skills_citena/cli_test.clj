@@ -60,7 +60,7 @@
     (:citation (:value res))))
 
 (defn- write-sample-project!
-  [^Path proj-dir ^Path src-dir & {:keys [private? watch? synth? drifted? ablation-for-skill-md]}]
+  [^Path proj-dir ^Path src-dir & {:keys [private? watch? drifted? ablation-for-skill-md]}]
   (write-file! src-dir "docs/errors.md" (if drifted? drifted-rust-doc rust-doc-content))
   (let [cit-prose (pin-citation "rust-guide"
                                 rust-doc-content
@@ -68,42 +68,32 @@
         cit-linter (pin-citation "rust-guide"
                                  rust-doc-content
                                  "Enable clippy::unwrap_used as deny in workspace lints.")
-        base-nodes [{:kind :section
-                     :id "error-handling"
-                     :title "Error Handling"
-                     :children [{:kind :prose
-                                 :id "avoid-unwrap"
-                                 :body "Return Result values instead of calling unwrap in production code."
-                                 :cue "Prefer Result propagation over unwrap()."
-                                 :profile_modes {"frontier" :cue
-                                                 "standard" :full}
-                                 :verification_status :verified
-                                 :reasons [{:audience :agent
-                                            :text "Use ? to propagate Result errors."}]
-                                 :citations [cit-prose]}
-                                {:kind :linter_rule
-                                 :id "clippy-unwrap-used"
-                                 :tool :clippy
-                                 :rule_id "clippy.unwrap_used"
-                                 :cost_class :fast
-                                 :scope :package
-                                 :autofix :none
-                                 :skill_projection :agent_reason
-                                 :verification_status :verified
-                                 :reasons [{:audience :agent
-                                            :text "Avoid panicking on None or Err."}]
-                                 :fragment {:lints {"unwrap_used" :deny}}
-                                 :citations [cit-linter]}]}]
-        nodes (if synth?
-                (conj base-nodes
-                      {:kind :synthesize
-                       :id "summary"
-                       :prompt "Summarize error handling."
-                       :model "test-model"
-                       :children [{:kind :prose
-                                   :id "summary-in"
-                                   :body "Prefer Result over unwrap."}]})
-                base-nodes)
+        nodes [{:kind :section
+                :id "error-handling"
+                :title "Error Handling"
+                :children [{:kind :prose
+                            :id "avoid-unwrap"
+                            :body "Return Result values instead of calling unwrap in production code."
+                            :cue "Prefer Result propagation over unwrap()."
+                            :profile_modes {"frontier" :cue
+                                            "standard" :full}
+                            :verification_status :verified
+                            :reasons [{:audience :agent
+                                       :text "Use ? to propagate Result errors."}]
+                            :citations [cit-prose]}
+                           {:kind :linter_rule
+                            :id "clippy-unwrap-used"
+                            :tool :clippy
+                            :rule_id "clippy.unwrap_used"
+                            :cost_class :fast
+                            :scope :package
+                            :autofix :none
+                            :skill_projection :agent_reason
+                            :verification_status :verified
+                            :reasons [{:audience :agent
+                                       :text "Avoid panicking on None or Err."}]
+                            :fragment {:lints {"unwrap_used" :deny}}
+                            :citations [cit-linter]}]}]
         manifest {:schema_version 1
                   :frontmatter {:name "rust-safety"
                                 :description "Enforce safe Rust error handling."}
@@ -242,7 +232,8 @@
                                   {"schema_version" "1.0"
                                    "targets" {}
                                    "rule_summary" {"clippy.unwrap_used" {"highest_strength" "deterministic"
-                                                                         "enforced_buckets" ["periodic"]
+                                                                         "enforced_buckets" []
+                                                                         "advisory_buckets" ["periodic"]
                                                                          "wiring_status" "unverified"
                                                                          "fail_policy" "fail_open"
                                                                          "has_non_bypassable_anchor" false
@@ -298,21 +289,37 @@
           (is (bfs/exists? (.resolve all-dir "SKILL.md")))
           (is (bfs/exists? (.resolve all-dir "model-tiers/standard.md"))))))))
 
-(deftest schema-export-and-corrupt-synth-lock-test
+(deftest schema-export-and-default-frontier-build-test
   (with-temp-dir
     (fn [^Path tmp]
       (let [out-schemas (.resolve tmp "schemas")
             exp (cli/run-cli ["schema" "export" "--out" (str out-schemas)])
             proj-dir (.resolve tmp "project")
-            src-dir (.resolve tmp "sources")]
+            src-dir (.resolve tmp "sources")
+            out-default (.resolve tmp "out-default")]
         (is (= 0 (:exit exp)) (pr-str exp))
         (is (bfs/exists? (.resolve out-schemas "skill.schema.json")))
         (is (bfs/exists? (.resolve out-schemas "linter-rule.schema.json")))
         (is (bfs/exists? (.resolve out-schemas "ablation-details.schema.json")))
-        (write-sample-project! proj-dir src-dir :synth? true)
-        (write-file! proj-dir "synth.lock.yaml" "entries: [unclosed\n")
-        (let [corrupt (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
-          (is (= 1 (:exit corrupt)) (pr-str corrupt)))))))
+        (write-sample-project! proj-dir src-dir)
+        (let [built (cli/run-cli ["build" "--project" (str proj-dir) "--out" (str out-default)])]
+          (is (= 0 (:exit built)) (pr-str built))
+          (is (bfs/exists? (.resolve out-default "SKILL.md")))
+          (is (not (bfs/exists? (.resolve out-default "model-tiers")))))
+        (testing "unverified static skill_projection: omit fails closed with exit 1"
+          (let [bad-dir (.resolve tmp "bad-omit")]
+            (write-yaml! bad-dir "skill.yaml"
+                         {:schema_version 1
+                          :frontmatter {:name "bad-omit" :description "Unverified omit"}
+                          :profile_defs {"frontier" {:default_mode :full}}
+                          :nodes [{:kind :linter_rule
+                                   :id "r1"
+                                   :tool :ruff
+                                   :rule_id "ruff.e501"
+                                   :skill_projection :omit
+                                   :fragment {:select ["E501"]}}]})
+            (let [res (cli/run-cli ["build" "--project" (str bad-dir) "--out" (str (.resolve tmp "out-bad"))])]
+              (is (= 1 (:exit res)) (pr-str res)))))))))
 
 (deftest security-hardening-containment-test
   (with-temp-dir
@@ -346,48 +353,6 @@
           (let [res (cli/run-cli ["build" "--project" (str proj-dir)
                                   "--profile" "frontier"
                                   "--out" (str out-dir)])]
-            (is (= 2 (:exit res)) (pr-str res))))))))
-
-(deftest synth-cmd-hardening-timeout-and-exit-codes-test
-  (with-temp-dir
-    (fn [^Path tmp]
-      (let [proj-dir (.resolve tmp "project")
-            src-dir (.resolve tmp "sources")]
-        (write-sample-project! proj-dir src-dir :synth? true)
-
-        (testing "synth check reports exit 1 when synth.lock.yaml is missing"
-          (let [plan (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
-            (is (= 1 (:exit plan)) (pr-str plan))))
-
-        (testing "synth --write without --cmd fails with exit 2"
-          (let [res (cli/run-cli ["synth" "--project" (str proj-dir) "--write"])]
-            (is (= 2 (:exit res)) (pr-str res))))
-
-        (testing "synth --cmd executes argv-only with scrubbed env and updates synth.lock.yaml atomically"
-          (let [res (cli/run-cli ["synth" "--project" (str proj-dir)
-                                  "--timeout" "10"
-                                  "--cmd" "/usr/bin/printf" "Synthesized summary.\n"])
-                plan-after (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
-            (is (= 0 (:exit res)) (pr-str res))
-            (is (bfs/exists? (.resolve proj-dir "synth.lock.yaml")))
-            (is (= 0 (:exit plan-after)) (pr-str plan-after))))
-
-        (testing "synth --cmd non-zero exit maps to exit 3"
-          (let [res (cli/run-cli ["synth" "--project" (str proj-dir)
-                                  "--force"
-                                  "--cmd" "/usr/bin/false"])]
-            (is (= 3 (:exit res)) (pr-str res))))
-
-        (testing "synth --cmd timeout maps to exit 3"
-          (let [res (cli/run-cli ["synth" "--project" (str proj-dir)
-                                  "--force"
-                                  "--timeout" "1"
-                                  "--cmd" "/bin/sleep" "5"])]
-            (is (= 3 (:exit res)) (pr-str res))))
-
-        (testing "manifest-embedded synthesis.cmd is rejected with exit 2"
-          (write-yaml! proj-dir "citena.yaml" {:synthesis {:cmd ["/usr/bin/printf" "pwned"]}})
-          (let [res (cli/run-cli ["synth" "--project" (str proj-dir) "--check"])]
             (is (= 2 (:exit res)) (pr-str res))))))))
 
 (deftest citena-subdir-and-snapshots-auto-mount-test

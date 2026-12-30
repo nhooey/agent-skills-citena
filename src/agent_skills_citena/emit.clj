@@ -128,7 +128,7 @@
      skill-res
      (fn [manifest]
        {:manifest (schema/decode :skill/SkillManifest manifest opts)
-        :citena-base (select-keys project [:defaults :sources :citations :ledgers :synth-lock :watch])}))))
+        :citena-base (select-keys project [:defaults :sources :citations :ledgers :watch])}))))
 
 (defn- extra-schema-opts
   [opts]
@@ -150,15 +150,11 @@
 
 (defn- build-citena-opts
   [opts leaf-handlers]
-  (let [show-private (true? (:show-private opts))
-        require-synth? (if (contains? opts :require-synth?)
-                         (boolean (:require-synth? opts))
-                         true)]
+  (let [show-private (true? (:show-private opts))]
     (medley/assoc-some
      {:leaf-handlers leaf-handlers
       :extension-keys schema/skill-extension-keys
-      :show-private show-private
-      :require-synth? require-synth?}
+      :show-private show-private}
      :source-store (:source-store opts)
      :parsers (:parsers opts))))
 
@@ -305,9 +301,7 @@
   - `:include-profile-metadata?` — when true, includes `profile: <name>` in
     `SKILL.md` YAML frontmatter (default `false`).
   - `:show-private` — disable `citena.privacy` redaction when true (default
-    `false`).
-  - `:require-synth?` — fail on missing synthesis lock entries when true
-    (default `true`)."
+    `false`)."
   ([project]
    (emit-skill project {}))
   ([project opts]

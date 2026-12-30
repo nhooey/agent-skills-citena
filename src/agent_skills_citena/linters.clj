@@ -27,7 +27,7 @@
 (defn default-skill-projection
   "Returns the default `:skill_projection` keyword from shipped defaults."
   []
-  (normalize-kw (or (:default_skill_projection (defaults/section :linter)) :omit)))
+  (normalize-kw (or (:default_skill_projection (defaults/section :linter)) :agent_reason)))
 
 (defn default-output-dir
   "Returns the default check-fragments output directory from shipped defaults."
@@ -77,7 +77,8 @@
    [:default_placement {:optional true} [:ref :skill/DefaultPlacement]]
    [:description {:optional true} :citena/NonEmptyString]
    [:provenance_ref {:optional true} :citena/NonEmptyString]
-   [:skill_projection {:optional true} [:ref :skill/SkillProjection]]])
+   [:skill_projection {:optional true} [:ref :skill/SkillProjection]]
+   [:universal_enforcement {:optional true} :boolean]])
 
 (defn linter-rule-payload-schema
   "Builds a compiled self-contained Malli schema for `:linter_rule` payload
@@ -162,7 +163,7 @@
                                        (render-linter-rule-markdown node ctx default-enf))}})))
 
 (defn- walk-validate-rules
-  [nodes allowed-tools path]
+  [nodes allowed-tools enf-map path]
   (into []
         (mapcat
          (fn [[idx node]]
@@ -172,7 +173,10 @@
                    (let [tool (normalize-kw (:tool node))
                          proj (or (some-> (:skill_projection node) normalize-kw)
                                   (default-skill-projection))
-                         agent-rs (filterv #(= :agent (:audience %)) (or (:reasons node) []))]
+                         agent-rs (filterv #(= :agent (:audience %)) (or (:reasons node) []))
+                         enf-mode (profiles/lookup-enforcement-mode node enf-map)
+                         omit-allowed? (or (true? (:universal_enforcement node))
+                                           (profiles/enforcement-blocking? enf-mode))]
                      (cond-> []
                        (not (contains? allowed-tools tool))
                        (conj (result/error :linters/unknown-tool
@@ -182,27 +186,38 @@
                        (and (= :agent_reason proj) (empty? agent-rs))
                        (conj (result/error :linters/missing-agent-reason
                                            (str "Linter rule " (pr-str (:id node))
-                                                " sets skill_projection :agent_reason but has no :agent reason")
-                                           (conj npath :reasons)))))
+                                                " resolves to skill_projection :agent_reason but has no :agent reason")
+                                           (conj npath :reasons)))
+
+                       (and (= :omit proj) (not omit-allowed?))
+                       (conj (result/error :linters/unverified-omit
+                                           (str "Linter rule " (pr-str (:id node))
+                                                " sets skill_projection :omit without universal_enforcement: true"
+                                                " or verified deterministic fail-closed --enforcement")
+                                           (conj npath :skill_projection)))))
                    [])
                  child-errs (if (vector? (:children node))
-                              (walk-validate-rules (:children node) allowed-tools (conj npath :children))
+                              (walk-validate-rules (:children node) allowed-tools enf-map (conj npath :children))
                               [])]
              (concat own-errs child-errs))))
         (map-indexed vector nodes)))
 
 (defn validate-linter-rules
-  "Validates all `:linter_rule` nodes in `ir-doc-or-nodes` for known tools
-  and `:agent_reason` reason presence, returning a `citena.result` envelope."
+  "Validates all `:linter_rule` nodes in `ir-doc-or-nodes` for known tools,
+  `:agent_reason` reason presence, and fail-closed static `:omit` gating
+  (requiring `universal_enforcement: true` or verified deterministic
+  fail-closed `:blocking` `--enforcement`), returning a `citena.result`
+  envelope."
   ([ir-doc-or-nodes]
    (validate-linter-rules ir-doc-or-nodes {}))
   ([ir-doc-or-nodes opts]
    (let [allowed-tools (resolve-tools opts)
+         enf-map (profiles/normalize-enforcement (:enforcement opts))
          nodes (if (map? ir-doc-or-nodes)
                  (or (:nodes ir-doc-or-nodes) [])
                  (vec ir-doc-or-nodes))
          base-path (if (map? ir-doc-or-nodes) [:nodes] [])
-         errs (walk-validate-rules nodes allowed-tools base-path)]
+         errs (walk-validate-rules nodes allowed-tools enf-map base-path)]
      (if (seq errs)
        (result/errors errs)
        (result/ok ir-doc-or-nodes)))))

@@ -1,21 +1,13 @@
 let
-  renderSourceArgs =
+  renderSourceSpecs =
     lib: sources:
-    lib.concatMapStringsSep " " (id: "--source ${lib.escapeShellArg "${id}=${sources.${id}}"}") (
+    lib.concatMapStringsSep "\n" (id: "${id}=${sources.${id}}") (
       builtins.sort builtins.lessThan (builtins.attrNames sources)
     );
 
-  optionalFlag =
-    lib: flag: val:
-    lib.optionalString (val != null) "${flag} ${lib.escapeShellArg "${val}"}";
+  boolFlag = b: if b then "1" else "0";
 
-  detectCheckFragments =
-    src:
-    let
-      manifestPath = "${src}/skill.yaml";
-    in
-    builtins.pathExists manifestPath
-    && builtins.match ".*linter_rule.*" (builtins.readFile manifestPath) != null;
+  strOrEmpty = val: if val == null then "" else "${val}";
 
   mkSkillBundle =
     {
@@ -29,62 +21,22 @@ let
       enforcement ? null,
       asOf ? null,
       includeProfileMetadata ? false,
-      hasCheckFragments ? null,
+      hasCheckFragments ? false,
     }:
     let
       inherit (pkgs) lib;
-      effectiveHasCheckFragments =
-        if hasCheckFragments != null then hasCheckFragments else detectCheckFragments src;
-      sourceFlags = renderSourceArgs lib sources;
-      buildFlags = lib.concatStringsSep " " (
-        lib.filter (s: s != "") [
-          "--project ${lib.escapeShellArg "${src}"}"
-          "--out \"$work/raw\""
-          sourceFlags
-          (optionalFlag lib "--profile" profile)
-          (lib.optionalString allProfiles "--all-profiles")
-          (optionalFlag lib "--enforcement" enforcement)
-          (optionalFlag lib "--as-of" asOf)
-          (lib.optionalString includeProfileMetadata "--include-profile-metadata")
-        ]
-      );
-      drv = pkgs.runCommand "skill-bundle-${name}" { } ''
-        set -euo pipefail
-        work="$TMPDIR/work"
-        mkdir -p "$work/raw"
-        ${lib.escapeShellArg "${agent-skills-citena}/bin/agent-skills-citena"} build ${buildFlags}
-
-        mkdir -p "$out/skills/${name}"
-        cp "$work/raw/SKILL.md" "$out/skills/${name}/SKILL.md"
-
-        if [ -d "$work/raw/model-tiers" ]; then
-          mkdir -p "$out/skills/${name}/model-tiers"
-          shopt -s nullglob
-          for tier_file in "$work/raw/model-tiers"/*.md; do
-            cp "$tier_file" "$out/skills/${name}/model-tiers/$(basename "$tier_file")"
-          done
-        fi
-
-        mkdir -p "$out/meta/${name}"
-        for meta_file in rationale.md provenance.yaml handbook.md; do
-          if [ -f "$work/raw/$meta_file" ]; then
-            cp "$work/raw/$meta_file" "$out/meta/${name}/$meta_file"
-          fi
-        done
-
-        if [ -d "$work/raw/linters" ]; then
-          mkdir -p "$out/linters/${name}"
-          shopt -s dotglob nullglob
-          cp -r "$work/raw/linters/"* "$out/linters/${name}/"
-        fi
-
-        ${lib.optionalString effectiveHasCheckFragments ''
-          if [ ! -f "$out/linters/${name}/check-fragments.yaml" ]; then
-            printf 'Expected check-fragments.yaml for skill %s\n' ${lib.escapeShellArg name} >&2
-            exit 1
-          fi
-        ''}
-      '';
+      drv = pkgs.runCommand "skill-bundle-${name}" {
+        agentSkillsCitenaBin = "${agent-skills-citena}/bin/agent-skills-citena";
+        skillSrc = "${src}";
+        skillName = name;
+        sourceSpecs = renderSourceSpecs lib sources;
+        skillProfile = strOrEmpty profile;
+        allProfiles = boolFlag allProfiles;
+        enforcementFile = strOrEmpty enforcement;
+        asOf = strOrEmpty asOf;
+        includeProfileMetadata = boolFlag includeProfileMetadata;
+        hasCheckFragments = boolFlag hasCheckFragments;
+      } (builtins.readFile ./scripts/build-skill-bundle.sh);
     in
     assert !(profile != null && allProfiles);
     drv.overrideAttrs (_: {
@@ -92,7 +44,7 @@ let
         skillName = name;
         skillSrc = src;
       }
-      // lib.optionalAttrs effectiveHasCheckFragments {
+      // lib.optionalAttrs hasCheckFragments {
         checkFragments = "${drv}/linters/${name}/check-fragments.yaml";
       };
     });
@@ -116,28 +68,21 @@ let
     }:
     let
       inherit (pkgs) lib;
-      sourceFlags = renderSourceArgs lib sources;
-      verifyFlags = lib.concatStringsSep " " (
-        lib.filter (s: s != "") [
-          "--project ${lib.escapeShellArg "${src}"}"
-          sourceFlags
-          (optionalFlag lib "--profile" profile)
-          (optionalFlag lib "--enforcement" enforcement)
-          (optionalFlag lib "--as-of" asOf)
-          (optionalFlag lib "--target-release" targetRelease)
-          (lib.optionalString strict "--strict")
-          (lib.optionalString strictAblation "--strict-ablation")
-          (optionalFlag lib "--ablation-policy" ablationPolicy)
-          (lib.optionalString noDrift "--no-drift")
-          (lib.optionalString publicOnly "--public-only")
-        ]
-      );
     in
-    pkgs.runCommand "skill-check-${name}" { } ''
-      set -euo pipefail
-      ${lib.escapeShellArg "${agent-skills-citena}/bin/agent-skills-citena"} verify ${verifyFlags}
-      printf 'ok\n' > "$out"
-    '';
+    pkgs.runCommand "skill-check-${name}" {
+      agentSkillsCitenaBin = "${agent-skills-citena}/bin/agent-skills-citena";
+      skillSrc = "${src}";
+      sourceSpecs = renderSourceSpecs lib sources;
+      skillProfile = strOrEmpty profile;
+      enforcementFile = strOrEmpty enforcement;
+      asOf = strOrEmpty asOf;
+      targetRelease = strOrEmpty targetRelease;
+      strict = boolFlag strict;
+      strictAblation = boolFlag strictAblation;
+      ablationPolicy = strOrEmpty ablationPolicy;
+      noDrift = boolFlag noDrift;
+      publicOnly = boolFlag publicOnly;
+    } (builtins.readFile ./scripts/check-skill.sh);
 in
 {
   inherit

@@ -12,7 +12,7 @@ emit:
   skill_filename: SKILL.md
 linter:
   check_fragments_filename: check-fragments.yaml
-  default_skill_projection: omit
+  default_skill_projection: agent_reason
   output_dir: linters
   targets:
     - ruff
