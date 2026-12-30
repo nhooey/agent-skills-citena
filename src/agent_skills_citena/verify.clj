@@ -137,7 +137,7 @@
     (result/ok nil)))
 
 (def ^:private canonical-citena-project-keys
-  [:defaults :sources :citations :synth-lock :watch])
+  [:defaults :sources :citations :watch])
 
 (defn- collect-raw-ledger-entries
   [raw-files]
@@ -154,9 +154,9 @@
 (defn normalize-raw-files
   "Lowers an optional `:raw-files` `{relative-path utf8-string-or-bytes}` map
   into canonical parsed project keys (`:skill`, `:sources`, `:citations`,
-  `:watch`, `:synth-lock`, `:ledgers`) using strict `.yaml` manifest filenames
-  (`skill.yaml`, `sources.yaml`, `citations.yaml`, `watch.yaml`,
-  `synth.lock.yaml`, `ledger.yaml`, `ledgers/*.yaml`)."
+  `:watch`, `:ledgers`) using strict `.yaml` manifest filenames (`skill.yaml`,
+  `sources.yaml`, `citations.yaml`, `watch.yaml`, `ledger.yaml`,
+  `ledgers/*.yaml`)."
   [project]
   (if-not (and (map? project) (some? (:raw-files project)))
     (result/ok project)
@@ -173,10 +173,8 @@
                         (get raw-files "citations.yaml"))
               watch-raw (when (nil? (:watch project))
                           (get raw-files "watch.yaml"))
-              lock-raw (when (nil? (:synth-lock project))
-                         (get raw-files "synth.lock.yaml"))
               ledger-entries (collect-raw-ledger-entries raw-files)]
-          (result/let-ok [[parsed-skill parsed-src parsed-cit parsed-watch parsed-lock parsed-ledgers]
+          (result/let-ok [[parsed-skill parsed-src parsed-cit parsed-watch parsed-ledgers]
                           (result/collect
                            [(if (some? skill-raw)
                               (manifests/parse-yaml-file "skill.yaml" skill-raw)
@@ -197,9 +195,6 @@
                                                [:watch])
                                    (result/ok v))))
                               (result/ok nil))
-                            (if (some? lock-raw)
-                              (manifests/parse-yaml-file "synth.lock.yaml" lock-raw)
-                              (result/ok nil))
                             (result/collect
                              (map (fn [[lp lraw]]
                                     (manifests/parse-yaml-file lp lraw))
@@ -211,8 +206,7 @@
                    (medley/assoc-some :skill parsed-skill
                                       :sources parsed-src
                                       :citations parsed-cit
-                                      :watch parsed-watch
-                                      :synth-lock parsed-lock)
+                                      :watch parsed-watch)
                    (cond-> (seq merged-ledgers) (assoc :ledgers merged-ledgers)))))))))))
 
 (defn- split-ledgers
@@ -360,7 +354,7 @@
   "Runs unified offline skill verification composing:
   - `agent-skills-citena.schema` manifest, fidelity-ladder, and `linter_rule` validation
   - `citena.api/verify` (4-state + `:unanchored` drift, `:watch` gaps,
-    `synth.lock.yaml`, observation ledgers, unused witnesses, policy checks)
+    observation ledgers, unused witnesses, policy checks)
   - `agent-skills-citena.ablation/verify-ablation` (honoring `ablation_policy`:
     `:warn` | `:strict` | `:off` and deterministic `:as-of`)
   - Optional `:linter-check-fn` hook for linter conflict checks
@@ -402,7 +396,6 @@
               :warnings warnings
               :citena citena-report
               :drift (:drift citena-report)
-              :synth (:synth citena-report)
               :ledgers all-evaluated-ledgers
               :ablation ablation-report
               :linter linter-report
@@ -483,7 +476,7 @@
            show-private (true? (:show-private opts))
            node-idx (index-nodes-by-id (or manifest ir))
            profile-defs (:profile_defs envelope)
-           default-proj (keyword (get-in cfg [:linter :default_skill_projection] :omit))]
+           default-proj (keyword (get-in cfg [:linter :default_skill_projection] :agent_reason))]
        (result/map-ok
         (citena-api/pairs citena-project citena-opts)
         (fn [raw-pairs-map]

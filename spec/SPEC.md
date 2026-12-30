@@ -2,7 +2,7 @@
 
 This document defines the language-agnostic skill manifest, `norma` v`1.0` check-fragment emitter, fail-closed `effective-enforcement.yaml` consumer, model-tier fidelity ladder, ablation ledger, and offline CLI contract for `agent-skills-citena`.
 It layers skill-specific semantics on top of `citena`'s `spec/SPEC.md`.
-All UTF-8 decoding, byte indexing, AST container slicing, RFC 8785 JCS canonical JSON digests, 4-state plus `unanchored` drift classification, `watch` gap detection, `citena.privacy` redaction, and `synth.lock.yaml` verification rules are inherited verbatim from `citena`.
+All UTF-8 decoding, byte indexing, AST container slicing, RFC 8785 JCS canonical JSON digests, 4-state plus `unanchored` drift classification, `watch` gap detection, and `citena.privacy` redaction rules are inherited verbatim from `citena`.
 Any compliant implementation must produce byte-for-byte identical outputs across `spec/fixtures/` and conform to the offline Draft 2020-12 JSON Schemas exported by `agent-skills-citena schema export` (published as `packages.<system>.schemas`).
 
 ## Hybrid B skill manifest (`skill.yaml`)
@@ -50,16 +50,16 @@ Native tool configuration compilation (`ruff.toml`, `.golangci.yaml`, `.shellche
 | `command-guard` | `parser`, `action`, `match`, `deny_commands`, `deny_patterns`, `allow_commands`, `message` |
 | `rubric-bundle` | `rubric`, `verdict_schema`                                                                 |
 
-Every `linter_rule` node declares `id`, `tool`, `rule_id` (`^[a-z][a-z0-9._:/-]*$`), and tool-typed `fragment`, plus optional `check_kind` (`linter_rule | ast_pattern | command_guard | custom`), `determinism` (`deterministic | bounded_nondeterministic | probabilistic`), `sandbox_safe` (default `true`), `cost_class` (`instant | fast | medium | slow`, default `fast`), `scope` (`file | changed_files | package | repo`, default `file`), `supports_scopes`, `canonical_tools`, `autofix` (`safe | unsafe | none`), `default_placement`, `description`, `provenance_ref`, and `skill_projection` (`omit | rule_name | agent_reason`, shipped default `omit`).
+Every `linter_rule` node declares `id`, `tool`, `rule_id` (`^[a-z][a-z0-9._:/-]*$`), and tool-typed `fragment`, plus optional `check_kind` (`linter_rule | ast_pattern | command_guard | custom`), `determinism` (`deterministic | bounded_nondeterministic | probabilistic`), `sandbox_safe` (default `true`), `cost_class` (`instant | fast | medium | slow`, default `fast`), `scope` (`file | changed_files | package | repo`, default `file`), `supports_scopes`, `canonical_tools`, `autofix` (`safe | unsafe | none`), `default_placement`, `description`, `provenance_ref`, `skill_projection` (`omit | rule_name | agent_reason`, shipped default `agent_reason`), and `universal_enforcement` (boolean, default `false`).
 
 ### `skill_projection` rules
 
-`skill_projection` stays strictly inside `skill.yaml` and never appears in `check-fragments.yaml`.
+`skill_projection` and `universal_enforcement` stay strictly inside `skill.yaml` and never appear in `check-fragments.yaml`.
 Each active `linter_rule` projects into `SKILL.md` according to its effective `skill_projection`:
 
-- **`omit`:** emits no Markdown into `SKILL.md`; when every child of an enclosing `section` projects to nothing, the empty heading collapses recursively.
+- **`omit`:** emits no Markdown into `SKILL.md`; static `skill_projection: omit` fails closed with `linters/unverified-omit` unless `universal_enforcement: true` is declared or `--enforcement` proves verified deterministic fail-closed enforcement in `rule_summary.enforced_buckets`; when every child of an enclosing `section` projects to nothing, the empty heading collapses recursively.
 - **`rule_name`:** emits a single compact bullet `- \`<rule_id>\``.
-- **`agent_reason`:** emits each `:agent`-audience reason as `- <text>`; declaring `skill_projection: agent_reason` without at least one `:agent` reason fails closed with `linters/missing-agent-reason`.
+- **`agent_reason` (default):** emits each `:agent`-audience reason as `- <text>`; resolving to `agent_reason` without at least one `:agent` reason fails closed with `linters/missing-agent-reason`.
 
 ### Canonical `check-fragments.yaml` and conflict detection
 
@@ -137,9 +137,9 @@ Agent-facing skill documents use uppercase `SKILL.md` with canonical sorted YAML
 
 Every CLI command supports `--format human | yaml | json`.
 
-| Exit code | Meaning                                                                                                                                                                                   |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`       | Success (including `ablation_policy: warn` warnings without `--strict-ablation`)                                                                                                          |
-| `1`       | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, corrupt or mismatched `synth.lock.yaml`, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
-| `2`       | CLI usage error, invalid manifest or schema input (including invalid `--enforcement` files), or path/symlink containment violation                                                        |
-| `3`       | Unexpected I/O error or external `synth --cmd` execution failure                                                                                                                          |
+| Exit code | Meaning                                                                                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Success (including `ablation_policy: warn` warnings without `--strict-ablation`)                                                                                                      |
+| `1`       | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, unverified `skill_projection: omit`, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
+| `2`       | CLI usage error, invalid manifest or schema input (including invalid `--enforcement` files), or path/symlink containment violation                                                    |
+| `3`       | Unexpected I/O error                                                                                                                                                                  |

@@ -7,7 +7,7 @@
   pre-wires skill-layer `:leaf-handlers`, `:extension-keys`, profile fidelity
   passes, `norma` v`1.0` `check-fragments.yaml` emission, ablation detail
   schemas, and `verify` linter checks, while allowing callers to override
-  `:source-store`, `:synthesizer`, `:as-of`, `:show-private`, `:enforcement`,
+  `:source-store`, `:as-of`, `:show-private`, `:enforcement`,
   `:extra-linter-targets`, `:projectors`, and `:policy-checks`."
   (:require
    [agent-skills-citena.ablation :as ablation]
@@ -28,7 +28,7 @@
 
 (def ^:private citena-project-keys
   [:defaults :raw-files :sources :citations :ledgers
-   :ablation-ledger :ablation-ledgers :synth-lock :watch])
+   :ablation-ledger :ablation-ledgers :watch])
 
 (defn- extra-schema-opts
   [opts]
@@ -135,7 +135,7 @@
 
 (defn- build-citena-project
   [project ir other-ledgers]
-  (-> (select-keys project [:defaults :sources :citations :synth-lock :watch])
+  (-> (select-keys project [:defaults :sources :citations :watch])
       (assoc :ir ir)
       (cond-> (seq other-ledgers) (assoc :ledgers other-ledgers))))
 
@@ -307,12 +307,7 @@
   [project base-files projectors opts]
   (if (empty? projectors)
     (result/ok base-files)
-    (result/let-ok [resolved-ctx (compose project
-                                          (assoc opts
-                                                 :require-synth?
-                                                 (if (contains? opts :require-synth?)
-                                                   (boolean (:require-synth? opts))
-                                                   true)))
+    (result/let-ok [resolved-ctx (compose project opts)
                     projected (result/collect
                                (map-indexed
                                 (fn [idx proj-fn]
@@ -356,32 +351,6 @@
                                     (:projectors opts)
                                     opts)]
          (result/ok {:files final-files}))))))
-
-(defn synth-plan
-  "Computes an offline synthesis plan for non-`:fresh` `synthesize` nodes in a
-  skill project via `citena.api/synth-plan`.
-
-  Returns a `citena.result` envelope."
-  ([project]
-   (synth-plan project {}))
-  ([project opts]
-   (result/let-ok [loaded (load-skill project opts)]
-     (citena/synth-plan (:citena-project loaded)
-                        (prewired-citena-opts opts)))))
-
-(defn synth-lock
-  "Runs the caller-supplied `:synthesizer` adapter for non-`:fresh` (or
-  `:force? true`) `synthesize` nodes in a skill project via
-  `citena.api/synth-lock`, returning the updated validated lock map and
-  canonical `:lock-yaml`.
-
-  Returns a `citena.result` envelope."
-  ([project]
-   (synth-lock project {}))
-  ([project opts]
-   (result/let-ok [loaded (load-skill project opts)]
-     (citena/synth-lock (:citena-project loaded)
-                        (prewired-citena-opts opts)))))
 
 (defn provenance
   "Executes provenance queries (`:report`, `:clusters`, `:frontier`, or

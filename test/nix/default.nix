@@ -18,15 +18,15 @@ let
     inherit pkgs agent-skills-citena asOf;
     name = "hygiene-linter-pilot";
     src = pilot01Src;
-    profile = "frontier";
+    hasCheckFragments = true;
   };
 
   bundle01Enforced = skillLib.mkSkillBundle {
     inherit pkgs agent-skills-citena asOf;
     name = "hygiene-linter-pilot";
     src = pilot01Src;
-    profile = "frontier";
     enforcement = "${pilot01Src}/effective-enforcement.yaml";
+    hasCheckFragments = true;
   };
 
   bundle02 = skillLib.mkSkillBundle {
@@ -40,8 +40,8 @@ let
     inherit pkgs agent-skills-citena asOf;
     name = "source-anchored-pilot";
     src = pilot03Src;
-    profile = "frontier";
     sources = pilot03Sources;
+    hasCheckFragments = true;
   };
 
   check01 = skillLib.mkSkillCheck {

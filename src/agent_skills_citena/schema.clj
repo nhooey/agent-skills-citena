@@ -60,7 +60,8 @@
          [:default_placement {:optional true} [:ref :skill/DefaultPlacement]]
          [:description {:optional true} :citena/NonEmptyString]
          [:provenance_ref {:optional true} :citena/NonEmptyString]
-         [:skill_projection {:optional true} [:ref :skill/SkillProjection]]]
+         [:skill_projection {:optional true} [:ref :skill/SkillProjection]]
+         [:universal_enforcement {:optional true} :boolean]]
         (concat citena-schema/ir-common-node-entries
                 fidelity-node-entries)))
 
@@ -276,6 +277,7 @@
     ["stage" [:ref :norma/AliasKey]]
     ["tool" [:ref :norma/AliasKey]]
     ["mode" [:ref :norma/EnforcementMode]]
+    ["kind" {:optional true} [:enum "fail" "review"]]
     ["wiring_status" [:ref :norma/WiringStatus]]
     ["fail_policy" [:ref :norma/FailPolicy]]
     ["enforcement_strength" [:ref :norma/EnforcementStrength]]
@@ -294,6 +296,7 @@
    [:map {:closed true}
     ["highest_strength" [:ref :norma/EnforcementStrength]]
     ["enforced_buckets" [:vector [:ref :norma/EnforcementBucket]]]
+    ["advisory_buckets" [:vector [:ref :norma/EnforcementBucket]]]
     ["wiring_status" [:ref :norma/WiringStatus]]
     ["fail_policy" [:ref :norma/FailPolicy]]
     ["has_non_bypassable_anchor" :boolean]

@@ -39,6 +39,7 @@ nodes:
           - python
           - correctness
         skill_projection: omit
+        universal_enforcement: true
         reasons:
           - audience: agent
             text: Avoid mutable default arguments in Python functions because defaults are evaluated once at definition time.
@@ -60,6 +61,7 @@ nodes:
           - shell
           - quoting
         skill_projection: omit
+        universal_enforcement: true
         reasons:
           - audience: maintainer
             text: Enforced via ShellCheck quote-safe-variables check.
@@ -96,7 +98,6 @@ nodes:
         tags:
           - clojure
           - readability
-        skill_projection: agent_reason
         reasons:
           - audience: agent
             text: Remove or prefix unused Clojure bindings with an underscore to keep pure transformations readable.

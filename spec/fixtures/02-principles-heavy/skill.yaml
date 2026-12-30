@@ -1,7 +1,7 @@
 schema_version: 1
 frontmatter:
   name: principles-design-pilot
-  description: Principles-heavy pilot exercising bibliographic citations, traces_to chains, rejected alternatives, 3-level fidelity ladder, model_absorbed, complete handbook, and locked synthesis.
+  description: Principles-heavy pilot exercising bibliographic citations, traces_to chains, rejected alternatives, 3-level fidelity ladder, model_absorbed, and complete handbook.
   tags:
     - architecture
     - design
@@ -74,14 +74,3 @@ nodes:
                 text: Hidden global state couples independent callers and prevents pure testing.
             witness_ids:
               - w-arch-book
-  - kind: synthesize
-    id: sum-1
-    title: Deterministic Summary
-    prompt: Summarize deterministic builds in one sentence.
-    model: fixture-model
-    params:
-      temperature: 0
-    children:
-      - id: src-1
-        kind: prose
-        body: Keep every build deterministic and offline.

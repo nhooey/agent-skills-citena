@@ -80,6 +80,7 @@
         :scope :file
         :autofix :safe
         :skill_projection :omit
+        :universal_enforcement true
         :fragment {:select ["SIM108"]}}]}]}})
 
 (defn- parse-frontmatter
@@ -185,6 +186,7 @@
                       "targets" {}
                       "rule_summary" {"avoid-unwrap" {"highest_strength" "deterministic"
                                                       "enforced_buckets" ["in_loop"]
+                                                      "advisory_buckets" []
                                                       "wiring_status" "verified"
                                                       "fail_policy" "fail_closed"
                                                       "has_non_bypassable_anchor" true

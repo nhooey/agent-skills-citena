@@ -1,7 +1,7 @@
 # agent-skills-citena
 
 Cited skill composition, provenance tracking, model-tier projections, and `norma` v`1.0` check-fragment emission built on the skill-agnostic `io.github.nhooey/citena` library.
-Plans live in `plans/`.
+Architecture decision records live in `docs/adr/`.
 
 ## Build and test
 
@@ -15,4 +15,4 @@ Plans live in `plans/`.
 - `dev/`: development-only flake inputs (`dev/flake.nix`, `dev/flake.lock`, including `nix-dev-modules` and `norma`) and contributor module (`dev/flake-module.nix`).
 - `src/agent_skills_citena/`: pure Clojure core (`defaults`, `schema`, `profiles`, `linters`, `ablation`, `verify`, `emit`, `api`) and static AOT/GraalVM-safe CLI shell (`cli`).
 - `spec/`: specification (`SPEC.md`) and offline conformance pilot fixtures (`spec/fixtures/`).
-- `plans/`: declarative implementation plans.
+- `docs/adr/`: architecture decision records.

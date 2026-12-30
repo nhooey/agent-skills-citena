@@ -9,10 +9,10 @@
   - `0`: success (including `ablation_policy: warn` warnings without
     `--strict-ablation`).
   - `1`: verification failure (drift, `:watch` gap, `linter_rule` conflict,
-    `synth.lock.yaml` mismatch, or ablation failure under `--strict-ablation`).
+    or ablation failure under `--strict-ablation`).
   - `2`: CLI usage error, invalid manifest/schema input, or path/symlink
     containment violation.
-  - `3`: unexpected I/O or external `synth --cmd` execution failure."
+  - `3`: unexpected I/O failure."
   (:gen-class)
   (:require
    [agent-skills-citena.api :as api]
@@ -26,7 +26,6 @@
    [citena.schema :as citena-schema]
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
-   [citena.shell.synth-cmd :as synth-cmd]
    [citena.yaml :as yaml]
    [clojure.java.io :as io]
    [clojure.string :as string]
@@ -55,30 +54,16 @@
 (def ^:private io-or-exec-error-codes
   #{:fs/io-error
     :sources/io-error
-    :cli/io-error
-    :synth/timeout
-    :synth/command-failed
-    :synth/stdout-limit-exceeded
-    :synth/io-error
-    :synth/invalid-utf8})
+    :cli/io-error})
 
 (def ^:private check-failed-error-codes
-  #{:compose/missing-synth-output
-    :emit/profile-conditional-linter-divergence
+  #{:emit/profile-conditional-linter-divergence
     :linters/conflict
     :linters/missing-agent-reason
+    :linters/unverified-omit
     :linters/unknown-tool
     :linter/conflicting-rule
     :linter/duplicate-rule})
-
-(defn- corrupt-synth-lock-error?
-  [err]
-  (let [head (first (:path err))
-        code (:code err)]
-    (and (or (= :synth-lock head)
-             (= "synth.lock.yaml" head))
-         (or (= "yaml" (when (keyword? code) (namespace code)))
-             (contains? #{:api/invalid-json :schema/invalid :fs/json-parse-error} code)))))
 
 (defn exit-code-for-error
   "Maps a structured `citena.result` error map to exit code `1`, `2`, or `3`."
@@ -91,7 +76,6 @@
       (= "policy" ns-part) exit-check-failed
       (contains? check-failed-error-codes code) exit-check-failed
       (and (= "ablation" ns-part) (not= :ablation/invalid-policy code)) exit-check-failed
-      (corrupt-synth-lock-error? err) exit-check-failed
       :else exit-usage-or-schema)))
 
 (defn exit-code-for-errors
@@ -201,29 +185,6 @@
            :stdout (format-structured fmt wr write-human-fn)
            :stderr ""}))))))
 
-(defn- split-cmd-argv
-  "Splits trailing `--cmd ARGV...` or `--cmd=PROG ARGV...` out of raw CLI args
-  before `babashka.cli` option parsing so downstream flags are never swallowed
-  by `agent-skills-citena synth`."
-  [args]
-  (let [v (vec args)
-        idx (first (keep-indexed (fn [i a]
-                                   (when (or (= "--cmd" a)
-                                             (string/starts-with? (str a) "--cmd="))
-                                     i))
-                                 v))]
-    (if (nil? idx)
-      [v nil]
-      (let [tok (nth v idx)
-            before (subvec v 0 idx)
-            after (subvec v (inc idx))
-            trimmed-after (if (= "--" (first after))
-                            (vec (rest after))
-                            (vec after))]
-        (if (= "--cmd" tok)
-          [before trimmed-after]
-          [before (into [(subs tok (count "--cmd="))] trimmed-after)])))))
-
 (def ^:private format-opt-spec
   {:ref "<human|yaml|json>"
    :coerce :string
@@ -240,7 +201,6 @@
    :sources {:ref "<file>" :desc "Override sources.yaml path"}
    :citations {:ref "<file>" :desc "Override citations.yaml path"}
    :ledger {:ref "<file>" :coerce [:string] :desc "Observation or ablation ledger path (repeatable)"}
-   :lock {:ref "<file>" :desc "Override synth.lock.yaml path"}
    :watch {:ref "<file>" :desc "Override watch.yaml path"}
    :allow-store-root {:ref "<path>" :coerce [:string] :desc "Declared read-only /nix/store symlink root (repeatable)"}
    :show-private {:coerce :boolean :desc "Disable private witness redaction"}
@@ -328,7 +288,6 @@
                                    :sources (:sources opts)
                                    :citations (:citations opts)
                                    :ledgers (when (seq discovered-ledgers) discovered-ledgers)
-                                   :lock (:lock opts)
                                    :watch (:watch opts)}]
                   raw-dir (fs/read-project-dir citena-dir file-opts)
                   normalized-dir (verify-mod/normalize-raw-files raw-dir)
@@ -376,7 +335,6 @@
 (defn- human-verify
   [v]
   (let [d-sum (get-in v [:drift :summary])
-        s-sum (get-in v [:synth :summary])
         ab (:ablation v)
         linter (:linter v)]
     (str (if (:passed? v) "verify: OK" "verify: FAILED")
@@ -384,8 +342,6 @@
          ", ablation=" (name (or (:policy ab) :warn))
          "/" (name (or (:status ab) :passed)) ")\n"
          (format-drift-summary-line d-sum)
-         "synth: total=" (:total s-sum 0)
-         " fresh=" (:fresh s-sum 0) "\n"
          "linters: checked=" (:rules_checked linter 0)
          " failures=" (count (:failures linter))
          " warnings=" (count (:warnings linter)) "\n"
@@ -422,15 +378,6 @@
                           (str "  - " (:source_id p)
                                (when-let [cid (:citation_id p)] (str " (" cid ")"))
                                ": " (count (:candidates p)) " candidate(s)\n")))))))
-
-(defn- human-synth-plan
-  [plan]
-  (if (:up_to_date? plan)
-    "synth: up to date\n"
-    (str "synth: " (count (:items plan)) " stale/missing/corrupt node(s)\n"
-         (string/join ""
-                      (for [it (:items plan)]
-                        (str "  - " (:node_id it) ": " (name (:status it)) "\n"))))))
 
 (defn- handle-verify
   [opts fmt]
@@ -470,7 +417,6 @@
                   (medley/assoc-some
                    {:all-profiles (boolean (:all-profiles opts))
                     :show-private (boolean (:show-private opts))
-                    :require-synth? true
                     :source-store source-store}
                    :profile (:profile opts)
                    :enforcement enforcement
@@ -518,70 +464,6 @@
      {:exit exit-ok
       :stdout (format-structured fmt v human-recover)
       :stderr ""})))
-
-(defn- check-no-manifest-synth-cmd
-  [raw-project]
-  (let [defaults-map (:defaults raw-project)
-        has-cfg-cmd? (or (some? (get-in defaults-map [:synthesis :cmd]))
-                         (some? (get-in defaults-map ["synthesis" "cmd"])))]
-    (if has-cfg-cmd?
-      (result/err :synth/manifest-command-forbidden
-                  "Manifest-embedded synthesis commands are forbidden; pass --cmd <argv> explicitly on the CLI")
-      (result/ok raw-project))))
-
-(defn- validate-timeout-opt
-  [timeout-val]
-  (cond
-    (nil? timeout-val) (result/ok nil)
-    (and (integer? timeout-val) (pos? timeout-val)) (result/ok (long timeout-val))
-    :else (result/err :cli/invalid-args
-                      (str "Invalid --timeout value (expected positive integer seconds): "
-                           (pr-str timeout-val)))))
-
-(defn- handle-synth
-  [cmd-argv opts fmt]
-  (let [write-mode? (boolean (or (:write opts) (some? cmd-argv)))]
-    (if (and (:check opts) write-mode?)
-      (error-response fmt [(result/error :cli/conflicting-flags
-                                         "Specify either --check or --write/--cmd, not both")])
-      (result->cli-response
-       fmt
-       (result/let-ok [timeout-sec (validate-timeout-opt (:timeout opts))
-                       {:keys [raw-project source-store]}
-                       (load-skill-project-and-sources opts false)
-                       _ (check-no-manifest-synth-cmd raw-project)
-                       :let [common-opts {:source-store source-store
-                                          :node-ids (:node opts)
-                                          :show-private (boolean (:show-private opts))}]]
-         (if write-mode?
-           (result/let-ok [valid-argv (synth-cmd/validate-argv cmd-argv)
-                           :let [runner (synth-cmd/make-runner
-                                         valid-argv
-                                         (medley/assoc-some {} :timeout-seconds timeout-sec))]
-                           lock-val (api/synth-lock raw-project
-                                                    (assoc common-opts
-                                                           :synthesizer runner
-                                                           :force? (boolean (:force opts))))
-                           :let [lock-p (bfs/path (:lock-path raw-project))
-                                 parent-dir (or (some-> (bfs/parent lock-p) str) ".")
-                                 filename (bfs/file-name lock-p)]
-                           _ (fs/write-outputs-atomically! parent-dir {filename (:lock-yaml lock-val)})]
-             (result/ok {:mode :write :val lock-val}))
-           (result/map-ok (api/synth-plan raw-project common-opts)
-                          #(hash-map :mode :plan :val %))))
-       (fn [{:keys [mode val]}]
-         (if (= :write mode)
-           {:exit exit-ok
-            :stdout (format-structured
-                     fmt
-                     (select-keys val [:updated_ids :reused_ids :lock])
-                     (fn [d]
-                       (str "synth: updated " (count (:updated_ids d))
-                            ", reused " (count (:reused_ids d)) "\n")))
-            :stderr ""}
-           {:exit (if (:up_to_date? val) exit-ok exit-check-failed)
-            :stdout (format-structured fmt val human-synth-plan)
-            :stderr ""}))))))
 
 (defn- handle-pairs
   [opts fmt]
@@ -672,10 +554,10 @@
      :epilog epilog)))
 
 (defn- command-table
-  [synth-cmd-argv]
+  []
   [(command-entry
     ["verify"]
-    "Verify skill manifest, drift, watch gaps, linter rules, synth.lock.yaml, and ablation ledgers offline"
+    "Verify skill manifest, drift, watch gaps, linter rules, and ablation ledgers offline"
     (merge project-base-spec
            {:profile {:ref "<name>" :desc "Expected skill profile for ablation checks"}
             :enforcement {:ref "<file>" :desc "Optional norma v1.0 effective-enforcement.yaml override"}
@@ -710,17 +592,6 @@
     "Propose non-mutating heuristic re-anchor candidates for drifted citations"
     project-base-spec
     handle-recover)
-   (command-entry
-    ["synth"]
-    "Plan/check synthesis lock or run explicit argv-only --cmd synthesizer"
-    (merge project-base-spec
-           {:check {:coerce :boolean :desc "Check synthesis lock freshness (default)"}
-            :write {:coerce :boolean :desc "Run external synthesizer via --cmd and update synth.lock.yaml"}
-            :node {:ref "<ID>" :coerce [:string] :desc "Restrict synthesis to specified node IDs (repeatable)"}
-            :force {:coerce :boolean :desc "Re-run even fresh synthesis nodes"}
-            :timeout {:ref "<sec>" :coerce :long :desc "External synthesizer command timeout in seconds"}})
-    (partial handle-synth synth-cmd-argv)
-    :epilog "Trailing options: [--cmd ARGV...] (or --cmd=PROG ARGV...)")
    (command-entry
     ["pairs"]
     "Emit claim-versus-source reviewer pairs enriched with skill fidelity and reasons"
@@ -786,18 +657,13 @@
       {:exit exit-ok
        :stdout (str "agent-skills-citena " (cli-version) "\n")
        :stderr ""}
-      (let [[dispatch-args synth-cmd-argv]
-            (if (= "synth" (first v-args))
-              (let [[flag-args cmd-argv] (split-cmd-argv (subvec v-args 1))]
-                [(into ["synth"] flag-args) cmd-argv])
-              [v-args nil])]
-        (cli/dispatch (command-table synth-cmd-argv)
-                      dispatch-args
-                      {:prog "agent-skills-citena"
-                       :restrict true
-                       :help true
-                       :help-fn render-help
-                       :error-fn handle-dispatch-error})))))
+      (cli/dispatch (command-table)
+                    v-args
+                    {:prog "agent-skills-citena"
+                     :restrict true
+                     :help true
+                     :help-fn render-help
+                     :error-fn handle-dispatch-error}))))
 
 (defn -main
   [& args]

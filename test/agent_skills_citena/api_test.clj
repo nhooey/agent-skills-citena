@@ -245,7 +245,8 @@
           enf {"schema_version" "1.0"
                "targets" {}
                "rule_summary" {"clippy.unwrap_used" {"highest_strength" "deterministic"
-                                                     "enforced_buckets" ["periodic"]
+                                                     "enforced_buckets" []
+                                                     "advisory_buckets" ["periodic"]
                                                      "wiring_status" "unverified"
                                                      "fail_policy" "fail_open"
                                                      "has_non_bypassable_anchor" false
@@ -274,29 +275,6 @@
         (is (contains? files "handbook.md"))
         (is (contains? files "rationale.md"))
         (is (contains? files "provenance.yaml"))))))
-
-(deftest synth-plan-and-synth-lock-test
-  (let [proj {:skill {:schema_version 1
-                      :frontmatter {:name "synth-skill" :description "Skill with synthesis"}
-                      :profile_defs {"frontier" {:default_mode :full}}
-                      :nodes [{:kind :synthesize
-                               :id "summary"
-                               :prompt "Summarize the key rule."
-                               :model "test-model"
-                               :children [{:kind :prose
-                                           :id "rule-1"
-                                           :body "Always handle errors explicitly."}]}]}}
-        plan-before (api/synth-plan proj)]
-    (is (result/ok? plan-before) (pr-str plan-before))
-    (is (false? (:up_to_date? (:value plan-before))))
-    (let [locked (api/synth-lock proj {:synthesizer (fn [_payload] "Handle errors explicitly.")})]
-      (is (result/ok? locked) (pr-str locked))
-      (is (= ["summary"] (:updated_ids (:value locked))))
-      (is (string? (:lock-yaml (:value locked))))
-      (let [proj-locked (assoc proj :synth-lock (:lock (:value locked)))
-            plan-after (api/synth-plan proj-locked)]
-        (is (result/ok? plan-after) (pr-str plan-after))
-        (is (true? (:up_to_date? (:value plan-after))))))))
 
 (deftest provenance-pairs-and-export-schemas-test
   (testing "provenance and pairs respect :show-private redaction"

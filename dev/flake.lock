@@ -16,11 +16,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798479700,
-        "narHash": "sha256-HQ3MLf+pBYxSNEudMxDd05Aezn34u2jtvoFdjPgx/rE=",
+        "lastModified": 1798532896,
+        "narHash": "sha256-ZS5OZq4lRew/58x4wEtmqT/26hASxcEXnbd6N17wmpU=",
         "owner": "nhooey",
         "repo": "agent-harness-specs",
-        "rev": "328ce38e2af4b7b498138921e407cb794f4987a1",
+        "rev": "04254f5e40886d7a8700ae9d65eb5ea62c5daa28",
         "type": "github"
       },
       "original": {
@@ -126,32 +126,6 @@
       "original": {
         "owner": "chaploud",
         "repo": "clojure-skills",
-        "type": "github"
-      }
-    },
-    "declarative-plans": {
-      "inputs": {
-        "flake-parts": [
-          "dev-flake-parts"
-        ],
-        "nixpkgs": [
-          "dev-nixpkgs"
-        ],
-        "systems": [
-          "dev-systems"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798560047,
-        "narHash": "sha256-7BWdGm029VsYyqlJsf8yg7Sg8nGKsTV5k7iy9JaqqWI=",
-        "owner": "nhooey",
-        "repo": "declarative-plans",
-        "rev": "3eb77ba50eae884f5f477c3e8eaa1e3bff1e4b93",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nhooey",
-        "repo": "declarative-plans",
         "type": "github"
       }
     },
@@ -340,11 +314,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798550083,
-        "narHash": "sha256-HfWPlSaZqZr+vYLf4CplAcflJ103DBi5982oDTzXcgg=",
+        "lastModified": 1798619936,
+        "narHash": "sha256-h6JTypt0+Lo71PHSAMNMMK2F7FIjIKRpC/Ihvoh+Lcs=",
         "owner": "nhooey",
         "repo": "norma",
-        "rev": "6cc2cbd888e76d9a1ea08ad0ed0ba1594e8debe1",
+        "rev": "3f87f5de262d2f3ebf9cf117ae7fc45de11d7c74",
         "type": "github"
       },
       "original": {
@@ -355,7 +329,6 @@
     },
     "root": {
       "inputs": {
-        "declarative-plans": "declarative-plans",
         "dev-flake-parts": "dev-flake-parts",
         "dev-nixpkgs": "dev-nixpkgs",
         "dev-systems": "dev-systems",

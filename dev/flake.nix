@@ -15,15 +15,6 @@
 
     dev-systems.url = "github:nix-systems/default";
 
-    declarative-plans = {
-      url = "github:nhooey/declarative-plans";
-      inputs = {
-        flake-parts.follows = "dev-flake-parts";
-        nixpkgs.follows = "dev-nixpkgs";
-        systems.follows = "dev-systems";
-      };
-    };
-
     devshell = {
       url = "github:numtide/devshell";
       inputs.nixpkgs.follows = "dev-nixpkgs";

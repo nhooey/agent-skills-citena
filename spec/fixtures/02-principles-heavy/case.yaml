@@ -14,7 +14,6 @@ compact_contains:
   - "<!-- tier: compact -->"
   - "Separate pure decision logic from effectful I/O boundaries"
   - "Return structured result envelopes instead of throwing"
-  - "Builds stay deterministic and offline."
 compact_not_contains:
   - "Prefer immutable values over mutating shared collections"
   - "process-wide mutable singleton"
@@ -24,7 +23,6 @@ standard_contains:
   - "Return structured errors as values rather than throwing."
 frontier_contains:
   - "Keep decision logic pure; isolate I/O in a thin shell."
-  - "Builds stay deterministic and offline."
 frontier_not_contains:
   - "Return structured result envelopes"
   - "Return structured errors as values"

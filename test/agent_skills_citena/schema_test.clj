@@ -32,7 +32,7 @@
     (let [res (defaults/shipped-defaults)]
       (is (result/ok? res))
       (is (= "warn" (get-in res [:value :ablation :policy])))
-      (is (= "omit" (get-in res [:value :linter :default_skill_projection])))
+      (is (= "agent_reason" (get-in res [:value :linter :default_skill_projection])))
       (is (= "check-fragments.yaml" (get-in res [:value :linter :check_fragments_filename])))
       (is (= "SKILL.md" (get-in res [:value :emit :skill_filename])))
       (is (= "handbook.md" (get-in res [:value :emit :handbook_filename])))
@@ -124,6 +124,7 @@
                    :scope :file
                    :autofix :none
                    :skill_projection :omit
+                   :universal_enforcement true
                    :fragment {:select ["E501"]
                               :options {:line-length 100}}}
                   {:kind :linter_rule
@@ -243,6 +244,7 @@
                "targets" {}
                "rule_summary" {"ruff.e501" {"highest_strength" "deterministic"
                                             "enforced_buckets" ["in_loop"]
+                                            "advisory_buckets" []
                                             "wiring_status" "verified"
                                             "fail_policy" "fail_closed"
                                             "has_non_bypassable_anchor" true
@@ -250,7 +252,9 @@
                                             "bypass_surfaces" []}}
                "capability_gaps" []
                "bypass_surfaces" []}]
-      (is (result/ok? (schema/validate-norma-effective-enforcement doc)))))
+      (is (result/ok? (schema/validate-norma-effective-enforcement doc)))
+      (is (result/err? (schema/validate-norma-effective-enforcement
+                        (update-in doc ["rule_summary" "ruff.e501"] dissoc "advisory_buckets"))))))
 
   (testing "rejects legacy v1 rules[] format and flat maps fail-closed"
     (is (result/err? (schema/validate-norma-effective-enforcement

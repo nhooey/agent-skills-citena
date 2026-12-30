@@ -102,11 +102,6 @@
         };
         devFlakeInputShadowing.enable = true;
         flakeLockHygiene.enable = true;
-        plansCheck = {
-          enable = true;
-          root = ../.;
-          plansPackage = inputs.declarative-plans.packages.${system}.plans;
-        };
         treefmtPresets = {
           enable = true;
           yaml = true;
@@ -199,7 +194,6 @@
         packages = [
           cljPkgs.deps-lock
           config.treefmt.build.wrapper
-          inputs.declarative-plans.packages.${system}.plans
           pkgs.babashka
           pkgs.check-jsonschema
           pkgs.clj-kondo

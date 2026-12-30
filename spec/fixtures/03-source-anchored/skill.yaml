@@ -75,7 +75,9 @@ nodes:
         tags:
           - nix
           - hygiene
-        skill_projection: omit
+        reasons:
+          - audience: agent
+            text: Avoid redundant boolean comparisons in Nix expressions; use the condition directly.
         fragment:
           disabled:
             - bool_comparison

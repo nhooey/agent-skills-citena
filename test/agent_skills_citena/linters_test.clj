@@ -22,6 +22,7 @@
     :autofix :none
     :tags ["style"]
     :skill_projection :omit
+    :universal_enforcement true
     :fragment {:select ["E501" "SIM108"]
                :per_file_ignores {"tests/**" ["S101"]}
                :options {:line-length 100}}}
@@ -33,6 +34,7 @@
     :scope :package
     :autofix :none
     :skill_projection :omit
+    :universal_enforcement true
     :fragment {:linters {:unused-binding {:level :error}}}}
    {:kind :linter_rule
     :id "sc-quote"
@@ -42,6 +44,7 @@
     :scope :file
     :autofix :none
     :skill_projection :omit
+    :universal_enforcement true
     :fragment {:enable ["quote-safe-variables"]
                :disable ["SC2034"]
                :severity :warning
@@ -66,6 +69,7 @@
     :scope :repo
     :autofix :safe
     :skill_projection :omit
+    :universal_enforcement true
     :fragment {:disabled ["repeated_keys" "bool_comparison"]
                :ignore ["result" ".direnv"]}}
    {:kind :linter_rule
@@ -76,6 +80,7 @@
     :scope :package
     :autofix :none
     :skill_projection :omit
+    :universal_enforcement true
     :fragment {:default :none
                :enable ["errcheck" "errorlint"]
                :settings {:errcheck {:check-type-assertions true}}
@@ -95,6 +100,7 @@
               parsed-res (yaml/parse-string raw-yaml)]
           (is (result/ok? parsed-res) (pr-str parsed-res))
           (is (not (string/includes? raw-yaml "skill_projection")))
+          (is (not (string/includes? raw-yaml "universal_enforcement")))
           (let [doc (:value parsed-res)]
             (is (result/ok? (schema/validate-norma-check-fragments doc)))
             (is (= "1.0" (get doc "schema_version")))
@@ -113,8 +119,10 @@
   (testing "fails fast on conflicting fragments for the same rule_id"
     (let [res (linters/emit-linter-files
                [{:kind :linter_rule :id "r1" :tool :ruff :rule_id "ruff.e501"
+                 :skill_projection :rule_name
                  :fragment {:select ["E501"]}}
                 {:kind :linter_rule :id "r2" :tool :ruff :rule_id "ruff.e501"
+                 :skill_projection :rule_name
                  :fragment {:ignore ["E501"]}}])]
       (is (result/err? res))
       (is (= :linters/conflict (-> res :errors first :code)))))
@@ -124,10 +132,12 @@
           bad-ctx {:records [{:included? true
                               :kind :linter_rule
                               :node {:kind :linter_rule :id "r1" :tool :ruff :rule_id "ruff.e501"
+                                     :skill_projection :rule_name
                                      :fragment {:select ["E501"]}}}
                              {:included? true
                               :kind :linter_rule
                               :node {:kind :linter_rule :id "r2" :tool :ruff :rule_id "ruff.e501"
+                                     :skill_projection :rule_name
                                      :fragment {:ignore ["E501"]}}}]}
           res (proj-fn bad-ctx)]
       (is (result/err? res))
@@ -143,6 +153,7 @@
                                  :tool :ruff
                                  :rule_id "ruff.sim108"
                                  :skill_projection :omit
+                                 :universal_enforcement true
                                  :reasons [{:audience :maintainer
                                             :text "Handled automatically by ruff."}]
                                  :fragment {:select ["SIM108"]}}]}
@@ -195,6 +206,63 @@
         (is (result/err? res))
         (is (= :linters/missing-agent-reason (-> res :errors first :code)))))
 
+    (testing "default skill_projection is agent_reason and fails closed without an :agent reason"
+      (let [default-missing {:schema_version 1
+                             :nodes [{:kind :linter_rule
+                                      :id "default-no-agent"
+                                      :tool :ruff
+                                      :rule_id "ruff.d101"
+                                      :reasons [{:audience :maintainer :text "Only maintainer reason."}]
+                                      :fragment {:select ["D101"]}}]}
+            res (linters/validate-linter-rules default-missing)]
+        (is (= :agent_reason (linters/default-skill-projection)))
+        (is (result/err? res))
+        (is (= :linters/missing-agent-reason (-> res :errors first :code)))))
+
+    (testing "fails closed on static skill_projection :omit unless universal_enforcement or blocking enforcement proves it"
+      (let [static-omit-ir {:schema_version 1
+                            :nodes [{:kind :linter_rule
+                                     :id "ruff-d102"
+                                     :tool :ruff
+                                     :rule_id "ruff.d102"
+                                     :skill_projection :omit
+                                     :fragment {:select ["D102"]}}]}
+            blocking-enf {"schema_version" "1.0"
+                          "targets" {}
+                          "rule_summary" {"ruff.d102" {"highest_strength" "deterministic"
+                                                       "enforced_buckets" ["local_vcs"]
+                                                       "advisory_buckets" []
+                                                       "wiring_status" "verified"
+                                                       "fail_policy" "fail_closed"
+                                                       "has_non_bypassable_anchor" true
+                                                       "capability_gaps" []
+                                                       "bypass_surfaces" []}}
+                          "capability_gaps" []
+                          "bypass_surfaces" []}
+            advisory-enf {"schema_version" "1.0"
+                          "targets" {}
+                          "rule_summary" {"ruff.d102" {"highest_strength" "deterministic"
+                                                       "enforced_buckets" []
+                                                       "advisory_buckets" ["local_vcs"]
+                                                       "wiring_status" "verified"
+                                                       "fail_policy" "fail_closed"
+                                                       "has_non_bypassable_anchor" false
+                                                       "capability_gaps" []
+                                                       "bypass_surfaces" []}}
+                          "capability_gaps" []
+                          "bypass_surfaces" []}
+            res-unverified (linters/validate-linter-rules static-omit-ir)
+            res-advisory (linters/validate-linter-rules static-omit-ir {:enforcement advisory-enf})
+            res-blocking (linters/validate-linter-rules static-omit-ir {:enforcement blocking-enf})
+            res-universal (linters/validate-linter-rules
+                           (assoc-in static-omit-ir [:nodes 0 :universal_enforcement] true))]
+        (is (result/err? res-unverified))
+        (is (= :linters/unverified-omit (-> res-unverified :errors first :code)))
+        (is (result/err? res-advisory))
+        (is (= :linters/unverified-omit (-> res-advisory :errors first :code)))
+        (is (result/ok? res-blocking))
+        (is (result/ok? res-universal))))
+
     (testing "unverified/fail_open norma enforcement retains conceptual prose for :omit linter rules"
       (let [ir-off {:schema_version 1
                     :nodes [{:kind :linter_rule
@@ -202,12 +270,14 @@
                              :tool :ruff
                              :rule_id "ruff.d100"
                              :skill_projection :omit
+                             :universal_enforcement true
                              :reasons [{:audience :agent :text "Document every public Python module."}]
                              :fragment {:select ["D100"]}}]}
             unverified-enf {"schema_version" "1.0"
                             "targets" {}
                             "rule_summary" {"ruff.d100" {"highest_strength" "deterministic"
                                                          "enforced_buckets" ["in_loop"]
+                                                         "advisory_buckets" []
                                                          "wiring_status" "unverified"
                                                          "fail_policy" "fail_closed"
                                                          "has_non_bypassable_anchor" false
