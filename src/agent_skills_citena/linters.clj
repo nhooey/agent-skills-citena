@@ -385,15 +385,3 @@
           (emit-check-fragments rules opts)
           (fn [yaml-str]
             (sorted-map (prefix-output-dir out-dir cf-name) yaml-str))))))))
-
-(defn make-projector
-  "Returns a pure projector `(fn [resolved-ctx] citena.result)` that returns a
-  `citena.result` holding `{relative-path -> utf8-content}` without throwing
-  exceptions."
-  ([opts]
-   (if (contains? opts :precomputed-files)
-     (let [files (:precomputed-files opts)]
-       (fn [_resolved-ctx] (result/ok files)))
-     (fn [resolved-ctx]
-       (let [rules (extract-active-linter-rules resolved-ctx)]
-         (emit-linter-files rules opts))))))

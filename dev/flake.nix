@@ -38,11 +38,12 @@
       };
     };
 
+    # Keep `norma`'s own pinned `nixpkgs` (no `nixpkgs.follows = "dev-nixpkgs"`)
+    # so `norma-graal` hits the Nix store cache cleanly across consumers.
     norma = {
       url = "github:nhooey/norma";
       inputs = {
         flake-parts.follows = "dev-flake-parts";
-        nixpkgs.follows = "dev-nixpkgs";
         systems.follows = "dev-systems";
       };
     };

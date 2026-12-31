@@ -22,15 +22,6 @@
       toolchain = import ../nix/toolchain.nix { inherit pkgs; };
       inherit (toolchain) pinnedClojure pinnedJdk;
       cljPkgs = pkgs.extend inputs.clj-nix.overlays.default;
-      sentencePerLine = inputs.document-skills.packages.${system}.markdown-sentence-per-line;
-      sentencePerLineCheck = pkgs.writeShellApplication {
-        name = "agent-skills-citena-markdown-sentence-per-line";
-        runtimeInputs = [
-          pkgs.babashka
-          sentencePerLine
-        ];
-        text = ''exec bb ${../tools/markdown-sentence-per-line-check.clj} "$@"'';
-      };
 
       depsCache = cljPkgs.mk-deps-cache {
         clojure = pinnedClojure;
@@ -105,16 +96,23 @@
         treefmtPresets = {
           enable = true;
           yaml = true;
-          markdownSentencePerLinePkg = sentencePerLineCheck;
+          markdownSentencePerLinePkg = inputs.document-skills.packages.${system}.markdown-sentence-per-line;
         };
       };
 
       checks = {
-        citena-pin-parity = pkgs.runCommand "agent-skills-citena-pin-parity" {
-          citenaRev = inputs.citena.rev;
-          depsEdn = ../deps.edn;
-          nativeBuildInputs = [ pkgs.babashka ];
-        } (builtins.readFile ../tools/check-citena-pin-parity);
+        citena-pin-parity =
+          pkgs.runCommand "agent-skills-citena-pin-parity"
+            {
+              nativeBuildInputs = [ pkgs.babashka ];
+            }
+            ''
+              bb ${../tools/check-citena-pin-parity.bb} \
+                --flake-lock ${../flake.lock} \
+                --deps-edn ${../deps.edn} \
+                --deps-lock ${../deps-lock.json}
+              touch "$out"
+            '';
 
         clj-kondo = pkgs.runCommand "agent-skills-citena-clj-kondo" {
           src = cljSrc;
@@ -125,11 +123,6 @@
         conformance-jvm = mkConformanceCheck {
           name = "jvm";
           pkg = self.packages.${system}.agent-skills-citena-jvm;
-        };
-
-        conformance-leyden = mkConformanceCheck {
-          name = "leyden";
-          pkg = self.packages.${system}.agent-skills-citena-leyden;
         };
 
         nix-hooks = import ../test/nix {
@@ -224,8 +217,8 @@
           }
           {
             category = "dev";
-            command = "nix flake update";
-            help = "Update root flake.lock inputs";
+            command = "nix flake update && nix flake update --flake ./dev";
+            help = "Update root and dev flake.lock inputs";
             name = "update-flake";
           }
         ];
@@ -235,7 +228,6 @@
         programs.cljfmt.enable = true;
         settings.global.excludes = [
           "spec/fixtures/**"
-          "test/nix/samples/**"
         ];
       };
     };

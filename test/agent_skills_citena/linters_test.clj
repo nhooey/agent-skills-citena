@@ -115,7 +115,7 @@
                     "statix.w06"]
                    (mapv #(get % "rule_id") (get doc "checks"))))))))))
 
-(deftest conflict-detection-and-result-projector-test
+(deftest conflict-detection-test
   (testing "fails fast on conflicting fragments for the same rule_id"
     (let [res (linters/emit-linter-files
                [{:kind :linter_rule :id "r1" :tool :ruff :rule_id "ruff.e501"
@@ -124,22 +124,6 @@
                 {:kind :linter_rule :id "r2" :tool :ruff :rule_id "ruff.e501"
                  :skill_projection :rule_name
                  :fragment {:ignore ["E501"]}}])]
-      (is (result/err? res))
-      (is (= :linters/conflict (-> res :errors first :code)))))
-
-  (testing "make-projector returns citena.result instead of throwing ex-info"
-    (let [proj-fn (linters/make-projector {:skill-name "bad"})
-          bad-ctx {:records [{:included? true
-                              :kind :linter_rule
-                              :node {:kind :linter_rule :id "r1" :tool :ruff :rule_id "ruff.e501"
-                                     :skill_projection :rule_name
-                                     :fragment {:select ["E501"]}}}
-                             {:included? true
-                              :kind :linter_rule
-                              :node {:kind :linter_rule :id "r2" :tool :ruff :rule_id "ruff.e501"
-                                     :skill_projection :rule_name
-                                     :fragment {:ignore ["E501"]}}}]}
-          res (proj-fn bad-ctx)]
       (is (result/err? res))
       (is (= :linters/conflict (-> res :errors first :code))))))
 
