@@ -12,12 +12,12 @@
 
     systems.url = "github:nix-systems/default";
 
+    # Keep `citena`'s own pinned `nixpkgs` and `clj-nix` so `citena-graal` hits
+    # the Nix store cache cleanly if any package output is referenced.
     citena = {
       url = "github:nhooey/citena";
       inputs = {
-        clj-nix.follows = "clj-nix";
         flake-parts.follows = "flake-parts";
-        nixpkgs.follows = "nixpkgs";
         systems.follows = "systems";
       };
     };
@@ -102,50 +102,6 @@
             ];
           };
 
-          agent-skills-citena-jvm-tiered1 = clj-nix.lib.mkCljApp {
-            inherit pkgs;
-            modules = [
-              (
-                baseCljModule
-                // {
-                  java-opts = [ "-XX:TieredStopAtLevel=1" ];
-                  customJdk.enable = false;
-                  nativeImage.enable = false;
-                }
-              )
-            ];
-          };
-
-          agent-skills-citena-custom-jdk = clj-nix.lib.mkCljApp {
-            inherit pkgs;
-            modules = [
-              (
-                baseCljModule
-                // {
-                  customJdk.enable = true;
-                  nativeImage.enable = false;
-                }
-              )
-            ];
-          };
-
-          leydenTrainingFixture = lib.fileset.toSource {
-            root = ./spec/fixtures/01-linter-heavy;
-            fileset = ./spec/fixtures/01-linter-heavy;
-          };
-
-          agent-skills-citena-leyden-jar = pkgs.runCommand "agent-skills-citena-leyden-jar-${skillVersion}" {
-            appJvm = agent-skills-citena-jvm;
-          } (builtins.readFile ./tools/stage-leyden-jar);
-
-          agent-skills-citena-leyden = pkgs.runCommand "agent-skills-citena-leyden-${skillVersion}" {
-            appLeydenJar = agent-skills-citena-leyden-jar;
-            inherit pinnedJdk;
-            runtimeShell = pkgs.runtimeShell;
-            trainingFixture = leydenTrainingFixture;
-            meta.mainProgram = "agent-skills-citena";
-          } (builtins.readFile ./tools/build-leyden);
-
           supportsGraal = !(pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isx86_64);
 
           agent-skills-citena-graal = clj-nix.lib.mkCljApp {
@@ -167,16 +123,11 @@
             ];
           };
 
-          defaultApp = if supportsGraal then agent-skills-citena-graal else agent-skills-citena-leyden;
+          defaultApp = if supportsGraal then agent-skills-citena-graal else agent-skills-citena-jvm;
         in
         {
           packages = {
-            inherit
-              agent-skills-citena-custom-jdk
-              agent-skills-citena-jvm
-              agent-skills-citena-jvm-tiered1
-              agent-skills-citena-leyden
-              ;
+            inherit agent-skills-citena-jvm;
             agent-skills-citena = defaultApp;
             default = defaultApp;
             schemas = pkgs.runCommand "agent-skills-citena-schemas" { } ''

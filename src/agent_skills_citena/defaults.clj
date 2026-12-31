@@ -1,9 +1,8 @@
 (ns agent-skills-citena.defaults
   "Loads shipped defaults from `resources/agent_skills_citena/defaults.yaml`
-  via `citena.yaml`, validates sparse caller or project overrides against a
-  closed Malli schema, and delegates core defaults to `citena.defaults`."
+  via `citena.yaml` and validates sparse caller or project overrides against a
+  closed Malli schema."
   (:require
-   [citena.defaults :as citena-defaults]
    [citena.result :as result]
    [citena.yaml :as yaml]
    [clojure.java.io :as io]
@@ -149,18 +148,6 @@
                   (if (nil? normalized)
                     (result/ok base)
                     (result/ok (deep-merge base normalized)))))))
-
-(defn citena-defaults
-  "Delegates to `citena.defaults/shipped-defaults` for core citena defaults."
-  []
-  (citena-defaults/shipped-defaults))
-
-(defn resolve-citena-config
-  "Delegates to `citena.defaults/resolve-config` for core citena overrides."
-  ([overrides]
-   (citena-defaults/resolve-config overrides))
-  ([base overrides]
-   (citena-defaults/resolve-config base overrides)))
 
 (defn section
   "Returns a top-level section map from shipped skill defaults, throwing if the

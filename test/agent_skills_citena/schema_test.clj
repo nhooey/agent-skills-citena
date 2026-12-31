@@ -56,13 +56,7 @@
       (is (result/err? unknown-res))
       (is (= :defaults/unknown-key (-> unknown-res :errors first :code)))
       (is (result/err? bad-enum-res))
-      (is (= :defaults/invalid-value (-> bad-enum-res :errors first :code)))))
-
-  (testing "delegates core citena defaults to citena.defaults"
-    (is (result/ok? (defaults/citena-defaults)))
-    (let [res (defaults/resolve-citena-config {:drift {:strict false}})]
-      (is (result/ok? res))
-      (is (false? (get-in res [:value :drift :strict]))))))
+      (is (= :defaults/invalid-value (-> bad-enum-res :errors first :code))))))
 
 (deftest skill-envelope-and-fidelity-ladder-test
   (let [base-skill {:schema_version 1
