@@ -64,14 +64,16 @@
         {
           lib,
           pkgs,
+          system,
           ...
         }:
         let
           toolchain = import ./nix/toolchain.nix { inherit pkgs; };
           inherit (toolchain) pinnedJdk;
           skillVersion = lib.strings.trim (builtins.readFile ./resources/agent_skills_citena/VERSION);
+          viewerAssets = inputs.citena.packages.${system}.citena-viewer-assets;
 
-          projectSrc = lib.fileset.toSource {
+          baseProjectSrc = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
               ./deps.edn
@@ -80,6 +82,11 @@
               ./src
             ];
           };
+
+          projectSrc = pkgs.runCommand "agent-skills-citena-src-${skillVersion}" {
+            baseSrc = baseProjectSrc;
+            inherit viewerAssets;
+          } (builtins.readFile ./nix/scripts/stage-viewer-assets.sh);
 
           baseCljModule = {
             jdk = pinnedJdk;
@@ -115,6 +122,7 @@
                     enable = true;
                     extraNativeImageBuildArgs = [
                       "--initialize-at-build-time"
+                      "--initialize-at-run-time=sun.net.httpserver,com.sun.net.httpserver"
                       "-H:+ReportExceptionStackTraces"
                     ];
                   };

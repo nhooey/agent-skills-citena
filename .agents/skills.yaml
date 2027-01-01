@@ -1,2 +1,9 @@
 # Reconcile project AI skills: nix run github:nhooey/agent-skills-nix#reconcile
 family: applications
+extra:
+  - clojure-skills
+  - data-hygiene
+  - functional-programmer
+  - malli
+  - skill-authoring
+  - spec-to-code-compliance

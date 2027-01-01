@@ -8,10 +8,11 @@ sources:
       witness_id: w-docs-web
       kind: web_doc
       url: https://example.invalid/docs/guide
-      accessed_at: "2026-04-01T12:00:00Z"
+      version_url: https://web.archive.org/web/20260401120000/https://example.invalid/docs/guide
+      version_date: "2026-04-01T12:00:00Z"
     container:
-      kind: html_element
-      selector: article#spec
+      kind: css
+      value: article#spec
       exclude:
         - .copy-button
         - nav.toc

@@ -35,6 +35,8 @@
       (is (= "agent_reason" (get-in res [:value :linter :default_skill_projection])))
       (is (= "check-fragments.yaml" (get-in res [:value :linter :check_fragments_filename])))
       (is (= "SKILL.md" (get-in res [:value :emit :skill_filename])))
+      (is (= "CITATIONS.md" (get-in res [:value :emit :citations_filename])))
+      (is (= "view-model.json" (get-in res [:value :emit :view_model_filename])))
       (is (= "handbook.md" (get-in res [:value :emit :handbook_filename])))
       (is (= "full" (get-in res [:value :profiles :default_fidelity])))
       (is (= #{:compact :standard :frontier}

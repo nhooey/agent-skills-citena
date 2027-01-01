@@ -46,11 +46,13 @@
       [:policy {:optional true} ablation-policy-enum]]]
     [:emit {:optional true}
      [:map {:closed true}
+      [:citations_filename {:optional true} non-empty-string]
       [:handbook_filename {:optional true} non-empty-string]
       [:provenance_filename {:optional true} non-empty-string]
       [:rationale_filename {:optional true} non-empty-string]
       [:schemas_dir {:optional true} non-empty-string]
-      [:skill_filename {:optional true} non-empty-string]]]
+      [:skill_filename {:optional true} non-empty-string]
+      [:view_model_filename {:optional true} non-empty-string]]]
     [:linter {:optional true}
      [:map {:closed true}
       [:check_fragments_filename {:optional true} non-empty-string]

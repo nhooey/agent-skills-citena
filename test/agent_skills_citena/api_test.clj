@@ -260,21 +260,74 @@
       (is (result/ok? single) (pr-str single))
       (let [files (:files (:value single))]
         (is (contains? files "SKILL.md"))
+        (is (contains? files "CITATIONS.md"))
+        (is (contains? files "view-model.json"))
         (is (contains? files "rationale.md"))
         (is (contains? files "provenance.yaml"))
         (is (contains? files "handbook.md"))
         (is (contains? files "linters/check-fragments.yaml"))
         (is (= "hello\n" (get files "extra/custom.txt")))))
 
+    (testing "build fails closed when a custom :projectors entry leaks provenance markup into SKILL.md"
+      (let [proj (sample-project)
+            res (api/build proj {:profile "frontier"
+                                 :projectors [(fn [_ctx]
+                                                (result/ok {"SKILL.md" "# Leaked\n\nSee [^1] and source_id: x.\n"}))]})]
+        (is (result/err? res))
+        (is (= :emit/citation-leakage-in-skill (-> res :errors first :code)))))
+
     (let [proj (sample-project)
           all-res (api/build proj {:all-profiles true})]
       (is (result/ok? all-res) (pr-str all-res))
       (let [files (:files (:value all-res))]
         (is (contains? files "SKILL.md"))
+        (is (contains? files "CITATIONS.md"))
+        (is (contains? files "view-model.json"))
         (is (contains? files "model-tiers/standard.md"))
         (is (contains? files "handbook.md"))
         (is (contains? files "rationale.md"))
         (is (contains? files "provenance.yaml"))))))
+
+(deftest view-model-and-render-test
+  (let [proj (sample-project)
+        priv-proj (sample-project :private? true)]
+    (testing "view-model merges check-fragments enforcement badges and evaluates fresh drift"
+      (let [res (api/view-model proj {:source-store fresh-store})]
+        (is (result/ok? res) (pr-str res))
+        (let [vm (:value res)
+              by-id (into {} (map (juxt :id identity)) (:items vm))]
+          (is (= "rust-safety" (get-in vm [:document :id])))
+          (is (= :advisory (get-in by-id ["clippy-unwrap-used" :enforcement_badge :mode])))
+          (is (= ["clippy.unwrap_used"] (get-in by-id ["clippy-unwrap-used" :enforcement_badge :rule_ids])))
+          (is (= ["clippy"] (get-in by-id ["clippy-unwrap-used" :enforcement_badge :tools])))
+          (is (= :fresh (get-in by-id ["avoid-unwrap" :drift_badge :status]))))))
+
+    (testing "render emits json, md, multi-file html, and single-file html and respects privacy"
+      (let [r-json (api/render proj {:format :json :source-store fresh-store})
+            r-md (api/render proj {:format :md :source-store fresh-store})
+            r-sf (api/render proj {:format :html :single-file true :source-store fresh-store})
+            r-dir (api/render proj {:format :html :source-store fresh-store})
+            r-priv (api/render priv-proj {:format :md})
+            r-shown (api/render priv-proj {:format :md :show-private true})
+            r-bad-fmt (api/render proj {:format :xml})
+            r-conflict (api/render proj {:format :json :single-file true})]
+        (is (result/ok? r-json) (pr-str r-json))
+        (is (result/ok? r-md) (pr-str r-md))
+        (is (result/ok? r-sf) (pr-str r-sf))
+        (is (result/ok? r-dir) (pr-str r-dir))
+        (is (string/includes? (:content (:value r-md)) "clippy.unwrap_used"))
+        (is (string/includes? (:content (:value r-sf)) "<div id=\"citena-viewer-root\"></div>"))
+        (is (string/includes? (:content (:value r-sf)) "<script id=\"citena-view-model\" type=\"application/json\">"))
+        (is (= ["index.html" "view-model.json" "viewer.css" "viewer.js"]
+               (vec (keys (:files (:value r-dir))))))
+        (is (not (string/includes? (:content (:value r-priv)) "/Users/secret/internal/errors.md")))
+        (is (string/includes? (:content (:value r-priv)) "[redacted-excerpt]"))
+        (is (not (string/includes? (:content (:value r-shown)) "[redacted-excerpt]")))
+        (is (string/includes? (:content (:value r-shown)) "docs/errors.md"))
+        (is (result/err? r-bad-fmt))
+        (is (= :api/invalid-format (-> r-bad-fmt :errors first :code)))
+        (is (result/err? r-conflict))
+        (is (= :api/conflicting-options (-> r-conflict :errors first :code)))))))
 
 (deftest provenance-pairs-and-export-schemas-test
   (testing "provenance and pairs respect :show-private redaction"

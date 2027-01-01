@@ -1,6 +1,7 @@
 {
   pkgs,
   agent-skills-citena,
+  citenaSchemas,
   skillLib,
   fixturesDir,
 }:
@@ -78,10 +79,12 @@ pkgs.runCommand "agent-skills-citena-nix-hooks-test" {
     check01
     check02
     check03
+    citenaSchemas
     ;
   bundle01CheckFragments = bundle01.passthru.checkFragments;
   bundle03CheckFragments = bundle03.passthru.checkFragments;
   nativeBuildInputs = [
+    pkgs.check-jsonschema
     pkgs.gnugrep
   ];
 } (builtins.readFile ./verify-nix-hooks.sh)

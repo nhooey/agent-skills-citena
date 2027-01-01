@@ -19,11 +19,13 @@ expected_verification_status_counts:
   unsupported: 1
 expected_pairs_count: 3
 expected_files:
+  - CITATIONS.md
   - SKILL.md
   - handbook.md
   - linters/check-fragments.yaml
   - provenance.yaml
   - rationale.md
+  - view-model.json
 skill_contains:
   - "name: source-anchored-pilot"
   - "Pin HTML documentation sections"

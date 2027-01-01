@@ -18,8 +18,12 @@
    [agent-skills-citena.schema :as schema]
    [agent-skills-citena.verify :as verify-mod]
    [citena.api :as citena]
+   [citena.emit.citations-md :as emit-citations]
+   [citena.emit.html :as emit-html]
+   [citena.hash :as hash]
    [citena.result :as result]
    [citena.yaml :as yaml]
+   [clojure.string :as string]
    [medley.core :as medley]))
 
 (def ^:private skill-manifest-keys
@@ -124,7 +128,9 @@
                 :compiled-skill :skill-filename :min-trials-k :min-pass-pow-k-lift
                 :max-token-delta :max-age-days :expected-profile :linter-check-fn
                 :skill-defaults :include-profile-metadata? :emit-handbook?
-                :skill-path :rationale-path :provenance-path :handbook-path)
+                :emit-view-model? :emit-citations-md? :skill-transform
+                :skill-path :rationale-path :provenance-path :handbook-path
+                :citations-path :view-model-path)
         (assoc :leaf-handlers leaf-handlers
                :extension-keys ext-keys
                :ledger-detail-schemas detail-schemas
@@ -326,11 +332,27 @@
                                 projectors))]
       (result/ok (into (sorted-map) (apply merge base-files projected))))))
 
+(defn- agent-facing-skill-paths
+  [files opts]
+  (let [skill-path (or (:skill-path opts)
+                       (:skill_filename (defaults/section :emit))
+                       "SKILL.md")]
+    (into [skill-path]
+          (filter (fn [k]
+                    (and (string? k)
+                         (string/starts-with? k "model-tiers/")
+                         (string/ends-with? k ".md"))))
+          (keys files))))
+
 (defn build
   "Composes and emits a deterministic `{:files {relative-path -> utf8-content}}`
   map (`SKILL.md`, `model-tiers/<tier>.md`, `rationale.md`, `provenance.yaml`,
-  `handbook.md`, `linters/check-fragments.yaml`, plus any custom `:projectors`)
-  without writing to disk.
+  `handbook.md`, `view-model.json`, `CITATIONS.md`,
+  `linters/check-fragments.yaml`, plus any custom `:projectors`) without
+  writing to disk.
+
+  Enforces `:emit/citation-leakage-in-skill` across all emitted agent-facing
+  skill files (`SKILL.md` and `model-tiers/*.md`).
 
   Returns a `citena.result` envelope."
   ([project]
@@ -340,17 +362,114 @@
      (if-not (map? raw)
        (result/err :api/invalid-project "Skill project must be a map")
        (result/let-ok [normalized (verify-mod/normalize-raw-files raw)
-                       :let [emit-opts (cond-> opts
-                                         (some? (:source-store opts))
+                       :let [raw-store (:source-store opts)
+                             inferred-inv (when (and (nil? (:source-inventory opts))
+                                                     (map? raw-store))
+                                            (verify-mod/source-inventory raw-store))
+                             emit-opts (cond-> opts
+                                         (some? raw-store)
                                          (assoc :source-store
-                                                (verify-mod/make-source-store (:source-store opts))))]
+                                                (verify-mod/make-source-store raw-store))
+                                         (some? inferred-inv)
+                                         (assoc :source-inventory inferred-inv))]
                        base-files (emit/emit-skill normalized emit-opts)
                        final-files (apply-extra-projectors
                                     normalized
                                     base-files
                                     (:projectors opts)
-                                    opts)]
+                                    opts)
+                       _ (emit/validate-skill-outputs final-files
+                                                      (agent-facing-skill-paths final-files opts))]
          (result/ok {:files final-files}))))))
+
+(defn view-model
+  "Derives a deterministic, Malli-validated `:citena/ViewModel` for a skill
+  project, automatically feeding active `check-fragments` rules and optional
+  `--enforcement` (`effective-enforcement.yaml`) into `citena.api/view-model`.
+
+  Returns a `citena.result` envelope."
+  ([project]
+   (view-model project {}))
+  ([project opts]
+   (let [raw (unwrap-project project)]
+     (if-not (map? raw)
+       (result/err :api/invalid-project "Skill project must be a map")
+       (result/let-ok [normalized (verify-mod/normalize-raw-files raw)]
+         (let [raw-store (:source-store opts)
+               inferred-inv (when (and (nil? (:source-inventory opts))
+                                       (map? raw-store))
+                              (verify-mod/source-inventory raw-store))
+               vm-opts (cond-> opts
+                         (some? raw-store)
+                         (assoc :source-store (verify-mod/make-source-store raw-store))
+                         (some? inferred-inv)
+                         (assoc :source-inventory inferred-inv))]
+           (emit/build-skill-view-model normalized vm-opts)))))))
+
+(defn render
+  "Renders a skill project's derived `:citena/ViewModel` into canonical JSON
+  (`:json`), GitHub-native Markdown (`:md`), or the static ClojureScript
+  viewer (`:html`, either multi-file map or `:single-file true` standalone
+  HTML).
+
+  Returns a `citena.result` envelope."
+  ([project]
+   (render project {}))
+  ([project opts]
+   (let [fmt (keyword (or (:format opts) :json))
+         single-file? (true? (:single-file opts))]
+     (cond
+       (not (contains? #{:json :md :html} fmt))
+       (result/err :api/invalid-format
+                   (str "Invalid render format (expected :json, :md, or :html): "
+                        (pr-str (:format opts)))
+                   [:format])
+
+       (and single-file? (not= :html fmt))
+       (result/err :api/conflicting-options
+                   ":single-file is only supported with :format :html"
+                   [:single-file])
+
+       :else
+       (result/let-ok [vm (view-model project opts)]
+         (let [canonical-json (hash/canonical-json vm)
+               show-private (true? (:show-private opts))
+               title (:title opts)
+               html-opts (merge (select-keys opts [:index-template :single-file-template
+                                                   :viewer-js :viewer-css])
+                                (medley/assoc-some {:view-model-json canonical-json}
+                                                   :title title))]
+           (case fmt
+             :json
+             (result/ok {:format :json
+                         :view-model vm
+                         :content (str canonical-json "\n")})
+
+             :md
+             (result/map-ok
+              (emit-citations/render-result vm (medley/assoc-some {:show-private show-private}
+                                                                  :title title))
+              (fn [md]
+                {:format :md
+                 :view-model vm
+                 :content md}))
+
+             :html
+             (if single-file?
+               (result/map-ok
+                (emit-html/render-single-file vm html-opts)
+                (fn [html]
+                  {:format :html
+                   :single-file true
+                   :view-model vm
+                   :content html}))
+               (result/map-ok
+                (emit-html/render-directory vm html-opts)
+                (fn [files]
+                  {:format :html
+                   :single-file false
+                   :view-model vm
+                   :files files}))))))))))
 
 (defn provenance
   "Executes provenance queries (`:report`, `:clusters`, `:frontier`, or

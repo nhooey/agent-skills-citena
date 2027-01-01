@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${baseSrc:?}" "${viewerAssets:?}" "${out:?}"
+
+cp -rL "${baseSrc}" "${out}"
+chmod -R u+w "${out}"
+mkdir -p "${out}/resources/citena/viewer"
+cp "${viewerAssets}/viewer.js" "${out}/resources/citena/viewer/viewer.js"
+cp "${viewerAssets}/viewer.css" "${out}/resources/citena/viewer/viewer.css"

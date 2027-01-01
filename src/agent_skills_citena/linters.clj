@@ -330,6 +330,170 @@
       (seq (:traces_to node))
       (assoc "traces_to" (vec (sort (:traces_to node)))))))
 
+(def ^:private enforcement-bucket-order
+  ["in_loop" "local_vcs" "nix_check" "forge_gate" "periodic"])
+
+(def ^:private enforcement-bucket-set
+  (set enforcement-bucket-order))
+
+(def ^:private empty-target-buckets
+  (into (sorted-map) (map (fn [b] [b []])) enforcement-bucket-order))
+
+(defn- dedupe-linter-rules
+  [rules]
+  (->> rules
+       (sort-by (juxt :rule_id #(name (normalize-kw (:tool %))) :id))
+       (reduce (fn [{:keys [seen items]} node]
+                 (if (contains? seen (:rule_id node))
+                   {:seen seen :items items}
+                   {:seen (conj seen (:rule_id node))
+                    :items (conj items node)}))
+               {:seen #{} :items []})
+       :items))
+
+(defn- collect-active-target-rule-ids
+  [targets]
+  (reduce-kv
+   (fn [acc _target-id buckets]
+     (if-not (map? buckets)
+       acc
+       (reduce-kv
+        (fn [acc2 _bucket entries]
+          (reduce (fn [acc3 entry]
+                    (let [rid (get entry "rule_id")
+                          mode (get entry "mode")]
+                      (if (and (string? rid) (not= "off" mode))
+                        (conj acc3 rid)
+                        acc3)))
+                  acc2
+                  (or entries [])))
+        acc
+        buckets)))
+   #{}
+   (or targets {})))
+
+(defn- normalize-target-buckets
+  [targets]
+  (into (sorted-map)
+        (map (fn [[tid buckets]]
+               [tid (merge empty-target-buckets (or buckets {}))]))
+        (or targets {})))
+
+(defn effective-enforcement-for-view-model
+  "Merges active `:linter_rule` checks (equivalent to `check-fragments.yaml`)
+  with an optional validated `norma` v`1.0` `effective-enforcement.yaml` map
+  for `citena.api/view-model`.
+
+  Preserves authoritative `--enforcement` `wiring_status`, `fail_policy`, and
+  bucket classifications while enriching tool/stage/reverse-reference metadata
+  from `check-fragments.yaml` and attaching deterministic `:advisory`
+  (`wiring_status: \"unverified\"`) badges for declared rules not yet covered
+  by `--enforcement`. Returns `nil` when neither active rules nor enforcement
+  are present."
+  ([rules-or-ir]
+   (effective-enforcement-for-view-model rules-or-ir nil))
+  ([rules-or-ir enforcement]
+   (let [rules (if (map? rules-or-ir)
+                 (extract-active-linter-rules rules-or-ir)
+                 (vec (or rules-or-ir [])))
+         checks (mapv node->norma-check (dedupe-linter-rules rules))
+         base-enf (when (some? enforcement) (canonical-wire-data enforcement))]
+     (cond
+       (and (empty? checks) (nil? base-enf)) nil
+       (empty? checks) base-enf
+       :else
+       (let [init-summary (into (sorted-map) (or (get base-enf "rule_summary") {}))
+             init-targets (normalize-target-buckets (get base-enf "targets"))
+             existing-placed (collect-active-target-rule-ids init-targets)
+             {:keys [rule-summary targets]}
+             (reduce
+              (fn [{:keys [rule-summary targets]} check]
+                (let [rid (get check "rule_id")
+                      tool (get check "tool")
+                      traces (get check "traces_to")
+                      prov-ref (get check "provenance_ref")
+                      dp (get check "default_placement")
+                      dp-stages (get dp "stages")
+                      dp-mode (get dp "mode")
+                      existing (get rule-summary rid)]
+                  (if (some? existing)
+                    (let [enriched (cond-> existing
+                                     (and (nil? (get existing "provenance_ref")) (some? prov-ref))
+                                     (assoc "provenance_ref" prov-ref)
+
+                                     (and (nil? (get existing "traces_to")) (seq traces))
+                                     (assoc "traces_to" traces))
+                          enforced-b (get enriched "enforced_buckets")
+                          advisory-b (get enriched "advisory_buckets")
+                          needs-tool-entry? (and (not (contains? existing-placed rid))
+                                                 (or (seq enforced-b) (seq advisory-b)))
+                          next-targets
+                          (if needs-tool-entry?
+                            (let [bucket (or (first enforced-b) (first advisory-b) "periodic")
+                                  stage (or (first dp-stages) bucket)
+                                  entry (sorted-map
+                                         "rule_id" rid
+                                         "stage" stage
+                                         "tool" tool
+                                         "mode" (if (seq enforced-b) "error" "advisory")
+                                         "wiring_status" (get enriched "wiring_status")
+                                         "fail_policy" (get enriched "fail_policy")
+                                         "enforcement_strength" (get enriched "highest_strength")
+                                         "capability_gaps" []
+                                         "bypass_surfaces" [])]
+                              (-> targets
+                                  (update "check_fragments" #(or % empty-target-buckets))
+                                  (update-in ["check_fragments" bucket] conj entry)))
+                            targets)]
+                      {:rule-summary (assoc rule-summary rid enriched)
+                       :targets next-targets})
+                    (let [off? (= "off" dp-mode)
+                          summary-entry (cond-> (sorted-map
+                                                 "highest_strength" "deterministic"
+                                                 "enforced_buckets" []
+                                                 "advisory_buckets" []
+                                                 "wiring_status" "unverified"
+                                                 "fail_policy" "fail_open"
+                                                 "has_non_bypassable_anchor" false
+                                                 "capability_gaps" []
+                                                 "bypass_surfaces" [])
+                                          (some? prov-ref) (assoc "provenance_ref" prov-ref)
+                                          (seq traces) (assoc "traces_to" traces))
+                          next-targets
+                          (if off?
+                            targets
+                            (let [bucket (or (some enforcement-bucket-set dp-stages) "periodic")
+                                  stage (or (first dp-stages) "check_fragments")
+                                  entry (sorted-map
+                                         "rule_id" rid
+                                         "stage" stage
+                                         "tool" tool
+                                         "mode" (or dp-mode "advisory")
+                                         "wiring_status" "unverified"
+                                         "fail_policy" "fail_open"
+                                         "enforcement_strength" "deterministic"
+                                         "capability_gaps" []
+                                         "bypass_surfaces" [])]
+                              (-> targets
+                                  (update "check_fragments" #(or % empty-target-buckets))
+                                  (update-in ["check_fragments" bucket] conj entry))))]
+                      {:rule-summary (assoc rule-summary rid summary-entry)
+                       :targets next-targets}))))
+              {:rule-summary init-summary
+               :targets init-targets}
+              checks)]
+         (cond-> (sorted-map
+                  "schema_version" "1.0"
+                  "targets" targets
+                  "rule_summary" rule-summary
+                  "capability_gaps" (vec (or (get base-enf "capability_gaps") []))
+                  "bypass_surfaces" (vec (or (get base-enf "bypass_surfaces") [])))
+           (some? (get base-enf "provenance_ref"))
+           (assoc "provenance_ref" (get base-enf "provenance_ref"))
+
+           (some? (get base-enf "traces_to"))
+           (assoc "traces_to" (get base-enf "traces_to"))))))))
+
 (defn emit-check-fragments
   "Projects active `:linter_rule` nodes into canonical, skill-agnostic `norma`
   v`1.0` `check-fragments.yaml` (never emitting `skill_projection`), validated
@@ -338,15 +502,7 @@
    (emit-check-fragments rules {}))
   ([rules {:keys [skill-name provenance-ref traces-to]}]
    (result/let-ok [_ (check-same-rule-conflicts rules)
-                   :let [deduped (->> rules
-                                      (sort-by (juxt :rule_id #(name (normalize-kw (:tool %))) :id))
-                                      (reduce (fn [{:keys [seen items]} node]
-                                                (if (contains? seen (:rule_id node))
-                                                  {:seen seen :items items}
-                                                  {:seen (conj seen (:rule_id node))
-                                                   :items (conj items node)}))
-                                              {:seen #{} :items []})
-                                      :items)
+                   :let [deduped (dedupe-linter-rules rules)
                          checks (mapv node->norma-check deduped)
                          doc (cond-> (sorted-map
                                       "schema_version" "1.0"

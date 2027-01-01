@@ -316,3 +316,51 @@
               shown-json (verify/format-pairs-json (:value shown-res))]
           (is (not (string/includes? redacted-json "/Users/secret/internal/errors.md")))
           (is (string/includes? shown-json "/Users/secret/internal/errors.md")))))))
+
+(deftest skill-citation-leakage-in-verify-test
+  (let [base-project {:skill {:schema_version 1
+                              :frontmatter {:name "leakage-verify-test"
+                                            :description "Verify leakage guard test."}
+                              :profile_defs {"frontier" {:default_mode :full}
+                                             "compact" {:default_mode :full}}
+                              :nodes [{:kind :section
+                                       :id "sec-1"
+                                       :title "Guidance"
+                                       :children [{:kind :prose
+                                                   :id "p-1"
+                                                   :body "Use pure functions and match `[^a-z]` identifiers."
+                                                   :cue "Use pure functions."
+                                                   :profile_modes {"frontier" :cue
+                                                                   "compact" :full}
+                                                   :reasons [{:audience :maintainer
+                                                              :text "Backed by witness_id: w-1 and sha256:0123456789abcdef."}]}]}]}}]
+    (testing "passes when provenance tokens stay outside SKILL.md"
+      (let [res (verify/verify base-project {:ablation-policy :off :skip-drift? true})]
+        (is (result/ok? res) (pr-str res))
+        (is (true? (get-in res [:value :passed?])))
+        (is (true? (get-in res [:value :leakage :passed?])))))
+
+    (testing "fails closed with :emit/citation-leakage-in-skill when a node body leaks provenance tokens"
+      (let [leaking (assoc-in base-project
+                              [:skill :nodes 0 :children 0 :body]
+                              "Use pure functions[^1] (source_id: docs-web).")
+            res (verify/verify leaking {:ablation-policy :off :skip-drift? true})]
+        (is (result/ok? res) (pr-str res))
+        (is (false? (get-in res [:value :passed?])))
+        (is (= 1 (get-in res [:value :exit_code])))
+        (is (some #{:emit/citation-leakage-in-skill} (get-in res [:value :failures])))))
+
+    (testing "fails closed when :compiled-skill or :skill-transform leaks Robust Links or digests"
+      (let [res-compiled (verify/verify base-project
+                                        {:ablation-policy :off
+                                         :skip-drift? true
+                                         :compiled-skill "# Clean\n\n<a data-versionurl=\"https://archive.example.invalid\">x</a>\n"})
+            res-transform (verify/verify base-project
+                                         {:ablation-policy :off
+                                          :skip-drift? true
+                                          :skill-transform (fn [md _ctx]
+                                                             (str md "\nPinned sha256:0123456789abcdef.\n"))})]
+        (is (false? (get-in res-compiled [:value :passed?])))
+        (is (some #{:emit/citation-leakage-in-skill} (get-in res-compiled [:value :failures])))
+        (is (false? (get-in res-transform [:value :passed?])))
+        (is (some #{:emit/citation-leakage-in-skill} (get-in res-transform [:value :failures])))))))

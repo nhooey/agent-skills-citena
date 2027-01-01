@@ -122,24 +122,30 @@ Freshness and quality checks run strictly offline with zero wall-clock calls:
 | `strict` (`--strict-ablation`) | Escalates missing, stale, expired, changed, inconclusive, or regressed ledgers to failures | `1`                                  |
 | `off`                          | Skips ablation ledger gating                                                               | `0`                                  |
 
-## Output layout and filename conventions
+## Output layout and dual-audience split
 
-Agent-facing skill documents use uppercase `SKILL.md` with canonical sorted YAML 1.2 frontmatter, while tier overlays, metadata, handbook, and check catalogs use lowercase filenames:
+Agent-facing skill documents use uppercase `SKILL.md` with canonical sorted YAML 1.2 frontmatter and remain strictly token-lean, while human audit projections, metadata, handbook, and check catalogs live outside the agent skill directory:
 
-- **Direct CLI `build` layout:** `SKILL.md`, optional `model-tiers/<tier>.md` under `--all-profiles`, `rationale.md`, `provenance.yaml`, `handbook.md`, and `linters/check-fragments.yaml`.
+- **Zero-citation `SKILL.md` invariant:** `SKILL.md` (and any `model-tiers/<tier>.md`) must contain zero inline Markdown citation footnotes, zero `source_id` or `witness_id` tags, zero SHA-256 provenance digests, and zero Robust Links (`data-originalurl`, `data-versionurl`, `data-versiondate`) attributes; any leakage from node bodies or custom transforms fails closed with `emit/citation-leakage-in-skill` (exit `1`) across both `verify` and `build`.
+- **Direct CLI `build` layout:** `SKILL.md`, optional `model-tiers/<tier>.md` under `--all-profiles`, `rationale.md`, `provenance.yaml`, `handbook.md`, `view-model.json` (validated against `citena`'s `view-model.schema.json`), `CITATIONS.md` (GitHub-native origin-separated human projection with `norma` badges wired from `check-fragments.yaml` and optional `--enforcement`), and `linters/check-fragments.yaml`.
 - **Partitioned Nix bundle layout (`mkSkillBundle`):**
-  - `$out/skills/<name>/SKILL.md` (always `frontier`; strictly agent-facing; never contains `rationale.md`, `provenance.yaml`, `handbook.md`, or `linters/`).
+  - `$out/skills/<name>/SKILL.md` (always `frontier`; strictly agent-facing; never contains `CITATIONS.md`, `view-model.json`, `rationale.md`, `provenance.yaml`, `handbook.md`, or `linters/`).
   - `$out/skills/<name>/model-tiers/<tier>.md` (when `allProfiles = true`).
-  - `$out/meta/<name>/{rationale.md,provenance.yaml,handbook.md}`.
+  - `$out/meta/<name>/{rationale.md,provenance.yaml,handbook.md,view-model.json,CITATIONS.md}`.
   - `$out/linters/<name>/check-fragments.yaml` (when check rules exist, exposed via `passthru.checkFragments` and omitted from `passthru` when absent).
+
+## Human projections and interactive viewer (`render` and `serve`)
+
+- **`render --format <json|md|html> [--out <path>] [--single-file] [--check]`:** derives the skill's `:citena/ViewModel` (automatically merging `check-fragments.yaml` rule metadata with optional `--enforcement`) and exports canonical `view-model.json`, GitHub-native `CITATIONS.md`, or a static ClojureScript viewer bundle (multi-file directory or self-contained `--single-file` HTML).
+- **`serve [--bind 127.0.0.1] [--port 8080] [--allow-non-loopback]`:** serves the interactive ClojureScript provenance viewer locally over read-only `GET`/`HEAD` HTTP via JDK 25 `com.sun.net.httpserver.HttpServer` across both JVM and GraalVM native binaries, failing closed with `serve/non-loopback-refused` (exit `2`) when binding non-loopback addresses without `--allow-non-loopback`.
 
 ## Offline CLI formats and exit-code truth table
 
-Every CLI command supports `--format human | yaml | json`.
+Verification and query commands support `--format human | yaml | json`, `render` supports `--format json | md | html`, and `serve` supports `--format human | json`.
 
-| Exit code | Meaning                                                                                                                                                                               |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`       | Success (including `ablation_policy: warn` warnings without `--strict-ablation`)                                                                                                      |
-| `1`       | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, unverified `skill_projection: omit`, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
-| `2`       | CLI usage error, invalid manifest or schema input (including invalid `--enforcement` files), or path/symlink containment violation                                                    |
-| `3`       | Unexpected I/O error                                                                                                                                                                  |
+| Exit code | Meaning                                                                                                                                                                                                                 |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Success (including `ablation_policy: warn` warnings without `--strict-ablation`)                                                                                                                                        |
+| `1`       | Verification or check failure (drift, `watch` gap, `linter_rule` conflict, unverified `skill_projection: omit`, `emit/citation-leakage-in-skill`, `--check` out-of-date, or ablation failure under `--strict-ablation`) |
+| `2`       | CLI usage error, invalid manifest or schema input (including invalid `--enforcement` files), non-loopback `serve` refusal, or path/symlink containment violation                                                        |
+| `3`       | Unexpected I/O error                                                                                                                                                                                                    |
