@@ -6,6 +6,30 @@
       },
       {
         "pattern": "\\Qagent_skills_citena/defaults.yaml\\E"
+      },
+      {
+        "pattern": "\\Qcitena/VERSION\\E"
+      },
+      {
+        "pattern": "\\Qcitena/defaults.yaml\\E"
+      },
+      {
+        "pattern": "\\Qcitena/providers.yaml\\E"
+      },
+      {
+        "pattern": "\\Qcitena/routes.yaml\\E"
+      },
+      {
+        "pattern": "\\Qcitena/viewer/index.html\\E"
+      },
+      {
+        "pattern": "\\Qcitena/viewer/single-file.html\\E"
+      },
+      {
+        "pattern": "\\Qcitena/viewer/viewer.js\\E"
+      },
+      {
+        "pattern": "\\Qcitena/viewer/viewer.css\\E"
       }
     ]
   }

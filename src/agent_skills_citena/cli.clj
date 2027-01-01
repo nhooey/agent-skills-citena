@@ -16,16 +16,22 @@
   (:gen-class)
   (:require
    [agent-skills-citena.api :as api]
+   [agent-skills-citena.emit :as emit]
    [agent-skills-citena.schema :as schema]
    [agent-skills-citena.verify :as verify-mod]
    [babashka.cli :as cli]
    [babashka.fs :as bfs]
    [cheshire.core :as json]
+   [citena.defaults :as citena-defaults]
+   [citena.emit.citations-md :as emit-citations]
+   [citena.emit.html :as emit-html]
    [citena.hash :as hash]
    [citena.result :as result]
    [citena.schema :as citena-schema]
    [citena.shell.fs :as fs]
+   [citena.shell.http-server :as http-server]
    [citena.shell.sources :as sources]
+   [citena.shell.view-cache :as view-cache]
    [citena.yaml :as yaml]
    [clojure.java.io :as io]
    [clojure.string :as string]
@@ -57,7 +63,8 @@
     :cli/io-error})
 
 (def ^:private check-failed-error-codes
-  #{:emit/profile-conditional-linter-divergence
+  #{:emit/citation-leakage-in-skill
+    :emit/profile-conditional-linter-divergence
     :linters/conflict
     :linters/missing-agent-reason
     :linters/unverified-omit
@@ -185,14 +192,33 @@
            :stdout (format-structured fmt wr write-human-fn)
            :stderr ""}))))))
 
+(defn- format-expected-label
+  [allowed-formats]
+  (let [ordered (vec (sort allowed-formats))]
+    (case (count ordered)
+      1 (first ordered)
+      2 (str (first ordered) " or " (second ordered))
+      (str (string/join ", " (pop ordered)) ", or " (peek ordered)))))
+
+(defn- format-option-spec
+  [allowed-formats default-fmt ref]
+  (let [expected (format-expected-label allowed-formats)]
+    {:ref ref
+     :coerce :string
+     :default default-fmt
+     :desc "Output format"
+     :validate {:pred allowed-formats
+                :ex-msg (fn [{:keys [value]}]
+                          (str "Invalid --format value (expected " expected "): " value))}}))
+
 (def ^:private format-opt-spec
-  {:ref "<human|yaml|json>"
-   :coerce :string
-   :default "human"
-   :desc "Output format"
-   :validate {:pred #{"human" "yaml" "json"}
-              :ex-msg (fn [{:keys [value]}]
-                        (str "Invalid --format value (expected human, yaml, or json): " value))}})
+  (format-option-spec #{"human" "yaml" "json"} "human" "<human|yaml|json>"))
+
+(def ^:private render-format-opt-spec
+  (format-option-spec #{"json" "md" "html"} "json" "<json|md|html>"))
+
+(def ^:private serve-format-opt-spec
+  (format-option-spec #{"human" "json"} "human" "<human|json>"))
 
 (def ^:private project-base-spec
   {:project {:ref "<dir|file>" :desc "Skill project directory or skill.yaml file (default .)"}
@@ -336,7 +362,8 @@
   [v]
   (let [d-sum (get-in v [:drift :summary])
         ab (:ablation v)
-        linter (:linter v)]
+        linter (:linter v)
+        leakage (:leakage v)]
     (str (if (:passed? v) "verify: OK" "verify: FAILED")
          " (strict=" (boolean (:strict? v))
          ", ablation=" (name (or (:policy ab) :warn))
@@ -348,6 +375,8 @@
          "ablation: ledgers=" (get-in ab [:summary :ledgers_checked] 0)
          " warnings=" (count (:warnings ab))
          " failures=" (count (:failures ab)) "\n"
+         (when (seq (:failures leakage))
+           (str "leakage: failures=" (count (:failures leakage)) "\n"))
          (when (seq (:warnings v))
            (str "warnings:\n"
                 (string/join ""
@@ -411,13 +440,14 @@
                                        "Specify either --profile or --all-profiles, not both")])
     (result->cli-response
      fmt
-     (result/let-ok [{:keys [raw-project enforcement source-store]}
-                     (load-skill-project-and-sources opts false)]
+     (result/let-ok [{:keys [raw-project enforcement source-store source-inventory]}
+                     (load-skill-project-and-sources opts true)]
        (api/build raw-project
                   (medley/assoc-some
                    {:all-profiles (boolean (:all-profiles opts))
                     :show-private (boolean (:show-private opts))
-                    :source-store source-store}
+                    :source-store source-store
+                    :source-inventory source-inventory}
                    :profile (:profile opts)
                    :enforcement enforcement
                    :as-of (:as-of opts)
@@ -505,6 +535,171 @@
                     (str (json/generate-string v {:pretty true}) "\n")))
         :stderr ""}))))
 
+(defn- split-output-file-target
+  [out-path]
+  (result/bind
+   (validate-out-dir-arg out-path)
+   (fn [valid-out]
+     (let [p (bfs/path valid-out)
+           file-name (bfs/file-name p)]
+       (cond
+         (or (string/blank? file-name)
+             (contains? #{"." ".."} file-name))
+         (result/err :cli/invalid-out
+                     (str "Output path must name a file, not a directory: " valid-out))
+
+         (bfs/directory? p)
+         (result/err :cli/invalid-out
+                     (str "Output path is an existing directory: " valid-out))
+
+         :else
+         (result/ok {:parent-dir (or (some-> (bfs/parent p) str) ".")
+                     :filename file-name}))))))
+
+(defn- render-error-response
+  [fmt errors]
+  (error-response (if (= "json" fmt) "json" "human") errors))
+
+(defn- resolve-skill-view-model!
+  [opts]
+  (result/let-ok [{:keys [raw-project enforcement source-store source-inventory]}
+                  (load-skill-project-and-sources opts true)
+                  {:keys [citena-project citena-opts show-private]}
+                  (emit/prepare-skill-view-model-inputs
+                   raw-project
+                   (medley/assoc-some
+                    {:source-store source-store
+                     :source-inventory source-inventory
+                     :strict? (if (contains? opts :strict) (boolean (:strict opts)) true)
+                     :skip-drift? (boolean (or (:no-drift opts) (:graph-only opts)))
+                     :full-audit (when (:full-audit opts) true)
+                     :no-suppress? (boolean (:no-suppress opts))
+                     :show-private (boolean (:show-private opts))}
+                    :enforcement enforcement
+                    :as-of (:as-of opts)
+                    :target-release (:target-release opts)))
+                  vm-res (view-cache/resolve-view-model!
+                          citena-project
+                          (assoc citena-opts
+                                 :no-cache (boolean (:no-cache opts))
+                                 :citena-version (str (citena-defaults/citena-version)
+                                                      "+agent-skills-citena-"
+                                                      (cli-version))))]
+    (result/ok (assoc vm-res :show-private? show-private))))
+
+(defn- validate-render-flags
+  [opts fmt]
+  (cond
+    (and (:single-file opts) (not= "html" fmt))
+    (result/err :cli/conflicting-flags "--single-file is only supported with --format html")
+
+    (and (:check opts) (string/blank? (:out opts)))
+    (result/err :cli/missing-out "render --check requires --out <path>")
+
+    (and (= "html" fmt) (not (:single-file opts)) (string/blank? (:out opts)))
+    (result/err :cli/missing-out "render --format html without --single-file requires --out <dir>")
+
+    :else
+    (result/ok nil)))
+
+(defn- emit-render-single-file
+  [opts fmt content]
+  (if-let [out-path (:out opts)]
+    (result->cli-response
+     fmt
+     (split-output-file-target out-path)
+     (fn [{:keys [parent-dir filename]}]
+       (check-or-write-outputs
+        opts "human" parent-dir {filename content}
+        {:check-ok "render --check: OK\n"
+         :check-fail "render --check: OUT OF DATE\n"
+         :write-human-fn (fn [_] (str "render: wrote " out-path "\n"))}))
+     render-error-response)
+    {:exit exit-ok
+     :stdout content
+     :stderr ""}))
+
+(defn- handle-render
+  [opts fmt]
+  (let [flag-res (validate-render-flags opts fmt)]
+    (if (result/err? flag-res)
+      (render-error-response fmt (:errors flag-res))
+      (result->cli-response
+       fmt
+       (result/let-ok [{:keys [view-model json show-private?]} (resolve-skill-view-model! opts)]
+         (case fmt
+           "json"
+           (result/ok {:kind :single-file
+                       :content (str json "\n")})
+
+           "md"
+           (result/map-ok
+            (emit-citations/render-result
+             view-model
+             (medley/assoc-some {:show-private show-private?}
+                                :title (:title opts)))
+            (fn [md] {:kind :single-file :content md}))
+
+           "html"
+           (if (:single-file opts)
+             (result/map-ok
+              (emit-html/render-single-file
+               view-model
+               (medley/assoc-some {:view-model-json json}
+                                  :title (:title opts)))
+              (fn [html] {:kind :single-file :content html}))
+             (result/map-ok
+              (emit-html/render-directory
+               view-model
+               (medley/assoc-some {:view-model-json json}
+                                  :title (:title opts)))
+              (fn [files] {:kind :directory :files files})))))
+       (fn [{:keys [kind content files]}]
+         (if (= :directory kind)
+           (check-or-write-outputs
+            opts "human" (:out opts) files
+            {:check-ok "render --check: OK\n"
+             :check-fail "render --check: OUT OF DATE\n"
+             :write-human-fn (fn [wr]
+                               (str "render: wrote " (count (:written wr))
+                                    ", unchanged " (count (:unchanged wr))
+                                    " under " (:out-dir wr) "\n"))})
+           (emit-render-single-file opts fmt content)))
+       render-error-response))))
+
+(defn- print-serve-ready!
+  [fmt {:keys [host port url]}]
+  (let [line (if (= "json" fmt)
+               (format-json {:bind host :port port :url url})
+               (str "Serving agent-skills-citena viewer at " url "\n"))]
+    (print line)
+    (flush)))
+
+(def ^:dynamic *serve-fn*
+  "Blocking HTTP server function invoked by `serve` (overridable in unit tests)."
+  http-server/serve-blocking!)
+
+(defn- handle-serve
+  [opts fmt]
+  (let [bind-host (if (contains? opts :bind) (:bind opts) http-server/default-bind)
+        port (if (contains? opts :port) (:port opts) http-server/default-port)
+        allow-non-loopback? (true? (:allow-non-loopback opts))]
+    (result->cli-response
+     fmt
+     (result/let-ok [_ (http-server/validate-bind-address bind-host allow-non-loopback?)
+                     _ (http-server/validate-port port)
+                     {:keys [view-model json]} (resolve-skill-view-model! opts)
+                     files (emit-html/render-directory
+                            view-model
+                            (medley/assoc-some {:view-model-json json}
+                                               :title (:title opts)))]
+       (*serve-fn* files {:bind bind-host
+                          :port port
+                          :allow-non-loopback allow-non-loopback?
+                          :on-ready #(print-serve-ready! fmt %)}))
+     (fn [_]
+       {:exit exit-ok :stdout "" :stderr ""}))))
+
 (defn- handle-schema-export
   [opts fmt]
   (let [schemas (:value (api/export-schemas))]
@@ -525,24 +720,26 @@
        :stderr ""})))
 
 (defn- wrap-command
-  [handler-fn]
-  (fn [{:keys [opts]}]
-    (let [fmt (or (:format opts) "human")]
-      (try
-        (handler-fn opts fmt)
-        (catch clojure.lang.ExceptionInfo ex
-          (if-let [err (:citena/containment-error (ex-data ex))]
-            (error-response fmt [err])
-            (error-response fmt [(result/error :cli/error (.getMessage ex))])))
-        (catch IOException ex
-          (error-response fmt [(result/error :cli/io-error
-                                             (str "Unexpected I/O error: " (.getMessage ex)))]))
-        (catch Exception ex
-          (error-response fmt [(result/error :cli/io-error
-                                             (str "Unexpected error: " (.getMessage ex)))]))))))
+  ([handler-fn]
+   (wrap-command handler-fn error-response))
+  ([handler-fn err-resp-fn]
+   (fn [{:keys [opts]}]
+     (let [fmt (or (:format opts) "human")]
+       (try
+         (handler-fn opts fmt)
+         (catch clojure.lang.ExceptionInfo ex
+           (if-let [err (:citena/containment-error (ex-data ex))]
+             (err-resp-fn fmt [err])
+             (err-resp-fn fmt [(result/error :cli/error (.getMessage ex))])))
+         (catch IOException ex
+           (err-resp-fn fmt [(result/error :cli/io-error
+                                           (str "Unexpected I/O error: " (.getMessage ex)))]))
+         (catch Exception ex
+           (err-resp-fn fmt [(result/error :cli/io-error
+                                           (str "Unexpected error: " (.getMessage ex)))])))))))
 
 (defn- command-entry
-  [cmds doc spec handler-fn & {:keys [epilog]}]
+  [cmds doc spec handler-fn & {:keys [epilog err-resp-fn]}]
   (let [order (conj (vec (sort-by name (keys spec))) :help)]
     (medley/assoc-some
      {:cmds cmds
@@ -550,8 +747,21 @@
       :spec spec
       :order order
       :restrict true
-      :fn (wrap-command handler-fn)}
+      :fn (wrap-command handler-fn (or err-resp-fn error-response))}
      :epilog epilog)))
+
+(def ^:private view-project-spec
+  (merge (dissoc project-base-spec :format)
+         {:enforcement {:ref "<file>" :desc "Optional norma v1.0 effective-enforcement.yaml override"}
+          :as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger expiration checks"}
+          :target-release {:ref "<ver>" :desc "Target release version for release_range checks"}
+          :strict {:coerce :boolean :desc "Escalate context_drift and watch gaps when computing drift badges (default true; pass --no-strict to disable)"}
+          :no-drift {:coerce :boolean :desc "Skip source drift evaluation when deriving view-model.json"}
+          :graph-only {:coerce :boolean :desc "Alias for --no-drift"}
+          :full-audit {:coerce :boolean :desc "Disable layered short-circuiting and recompute all Level 1-3 hashes"}
+          :no-suppress {:coerce :boolean :desc "Disable outer_churn: suppress globally when evaluating drift"}
+          :no-cache {:coerce :boolean :desc "Bypass $XDG_CACHE_HOME/citena/views/<sha256>.json cache"}
+          :title {:ref "<text>" :desc "Override title for rendered Markdown or HTML viewer"}}))
 
 (defn- command-table
   []
@@ -571,7 +781,7 @@
     handle-verify)
    (command-entry
     ["build"]
-    "Compose and atomically emit SKILL.md, model-tiers/*.md, rationale.md, provenance.yaml, handbook.md, and linters/check-fragments.yaml"
+    "Compose and atomically emit SKILL.md, model-tiers/*.md, rationale.md, provenance.yaml, handbook.md, view-model.json, CITATIONS.md, and linters/check-fragments.yaml"
     (merge project-base-spec
            {:profile {:ref "<name>" :desc "Single skill profile to emit"}
             :all-profiles {:coerce :boolean :desc "Emit SKILL.md (frontier) plus model-tiers/<tier>.md for non-primary tiers"}
@@ -607,6 +817,31 @@
                     :desc "Provenance query kind"}
             :target {:ref "<ID>" :desc "Target ID or path for blast-radius"}})
     handle-provenance)
+   (command-entry
+    ["render"]
+    "Render view-model.json, GitHub-native CITATIONS.md, or static HTML viewer"
+    (merge view-project-spec
+           {:format render-format-opt-spec
+            :out {:ref "<path>" :desc "Write rendered file (json, md, or html --single-file) or directory (html)"}
+            :single-file {:coerce :boolean :desc "Emit a self-contained single HTML document (--format html only)"}
+            :check {:coerce :boolean :desc "Fail with exit 1 when --out differs from rendered output without writing"}})
+    handle-render
+    :err-resp-fn render-error-response)
+   (command-entry
+    ["serve"]
+    "Serve the interactive ClojureScript provenance viewer over local loopback HTTP"
+    (merge view-project-spec
+           {:bind {:ref "<addr>"
+                   :coerce :string
+                   :default http-server/default-bind
+                   :desc "Bind address (default 127.0.0.1; non-loopback requires --allow-non-loopback)"}
+            :port {:ref "<port>"
+                   :coerce :long
+                   :default http-server/default-port
+                   :desc "TCP port to listen on (0 for an ephemeral OS-assigned port)"}
+            :allow-non-loopback {:coerce :boolean :desc "Explicitly permit binding non-loopback network interfaces"}
+            :format serve-format-opt-spec})
+    handle-serve)
    {:cmds ["schema"]
     :doc "Export offline Draft 2020-12 JSON Schemas"}
    (command-entry

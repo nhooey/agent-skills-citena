@@ -6,12 +6,16 @@
    [citena.api :as citena-api]
    [citena.hash :as hash]
    [citena.result :as result]
+   [citena.shell.http-server :as http-server]
    [citena.yaml :as yaml]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]])
   (:import
+   (java.net URI)
+   (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse HttpResponse$BodyHandlers)
    (java.nio.file Files Path)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (java.time Duration)))
 
 (def ^:private rust-doc-content
   (str "# Error Handling\n\n"
@@ -144,6 +148,8 @@
           v (cli/run-cli ["--version"])]
       (is (= 0 (:exit h)))
       (is (string/includes? (:stdout h) "verify"))
+      (is (string/includes? (:stdout h) "render"))
+      (is (string/includes? (:stdout h) "serve"))
       (is (not (string/includes? (:stdout h) "compose-linters")))
       (is (= 0 (:exit v)))
       (is (string/starts-with? (:stdout v) "agent-skills-citena "))))
@@ -265,6 +271,8 @@
                                    "--check"])]
           (is (= 0 (:exit res1)) (pr-str res1))
           (is (bfs/exists? (.resolve out-dir "SKILL.md")))
+          (is (bfs/exists? (.resolve out-dir "CITATIONS.md")))
+          (is (bfs/exists? (.resolve out-dir "view-model.json")))
           (is (bfs/exists? (.resolve out-dir "rationale.md")))
           (is (bfs/exists? (.resolve out-dir "provenance.yaml")))
           (is (bfs/exists? (.resolve out-dir "handbook.md")))
@@ -386,3 +394,128 @@
           (is (= 0 (:exit res)) (pr-str res))
           (is (= 1 (get-in parsed [:summary :fresh])))
           (is (= 0 (get-in parsed [:summary :failed]))))))))
+
+(defn- send-http
+  [^HttpClient client method url]
+  (let [builder (-> (HttpRequest/newBuilder (URI/create url))
+                    (.timeout (Duration/ofSeconds 5)))
+        req (case method
+              "GET" (.GET builder)
+              "HEAD" (.method builder "HEAD" (HttpRequest$BodyPublishers/noBody))
+              "POST" (.POST builder (HttpRequest$BodyPublishers/ofString "{}"))
+              (.method builder method (HttpRequest$BodyPublishers/noBody)))
+        ^HttpResponse resp (.send client (.build req) (HttpResponse$BodyHandlers/ofString))]
+    {:status (.statusCode resp)
+     :body (.body resp)
+     :headers (into {}
+                    (map (fn [[k vs]] [(string/lower-case k) (first vs)]))
+                    (.map (.headers resp)))}))
+
+(deftest citation-leakage-cli-exit-code-test
+  (with-temp-dir
+    (fn [^Path tmp]
+      (let [proj-dir (.resolve tmp "leaking")
+            out-dir (.resolve tmp "out")]
+        (write-yaml! proj-dir "skill.yaml"
+                     {:schema_version 1
+                      :frontmatter {:name "leaking-skill" :description "Leaking skill test"}
+                      :profile_defs {"frontier" {:default_mode :full}}
+                      :nodes [{:kind :prose
+                               :id "p-leak"
+                               :body "Never leak provenance[^1] or data-versionurl=\"https://archive.example.invalid\"."}]})
+        (let [v-res (cli/run-cli ["verify" "--project" (str proj-dir) "--no-drift" "--ablation-policy" "off" "--format" "json"])
+              v-json (json/parse-string (:stdout v-res) true)
+              b-res (cli/run-cli ["build" "--project" (str proj-dir) "--out" (str out-dir)])]
+          (is (= 1 (:exit v-res)) (pr-str v-res))
+          (is (some #{"emit/citation-leakage-in-skill"} (:failures v-json)))
+          (is (= 1 (:exit b-res)) (pr-str b-res))
+          (is (string/includes? (:stderr b-res) "emit/citation-leakage-in-skill")))))))
+
+(deftest render-and-serve-cli-test
+  (with-temp-dir
+    (fn [^Path tmp]
+      (let [proj-dir (.resolve tmp "project")
+            src-dir (.resolve tmp "sources")
+            source-arg (str "rust-guide=" src-dir)]
+        (write-sample-project! proj-dir src-dir :private? true)
+
+        (testing "render flag validation returns exit 2"
+          (is (= 2 (:exit (cli/run-cli ["render" "--project" (str proj-dir) "--format" "json" "--single-file"]))))
+          (is (= 2 (:exit (cli/run-cli ["render" "--project" (str proj-dir) "--format" "html"]))))
+          (is (= 2 (:exit (cli/run-cli ["render" "--project" (str proj-dir) "--format" "json" "--check"]))))
+          (is (= 2 (:exit (cli/run-cli ["render" "--project" (str proj-dir) "--format" "xml"])))))
+
+        (testing "render supports json, md, html --single-file, html --out directory, --check, and privacy"
+          (let [r-json (cli/run-cli ["render" "--project" (str proj-dir) "--source" source-arg
+                                     "--format" "json" "--no-cache"])
+                r-md (cli/run-cli ["render" "--project" (str proj-dir) "--source" source-arg
+                                   "--format" "md" "--no-cache"])
+                r-md-show (cli/run-cli ["render" "--project" (str proj-dir) "--source" source-arg
+                                        "--format" "md" "--show-private" "--no-cache"])
+                r-sf (cli/run-cli ["render" "--project" (str proj-dir) "--source" source-arg
+                                   "--format" "html" "--single-file" "--no-cache"])
+                site-dir (.resolve tmp "site")
+                r-dir (cli/run-cli ["render" "--project" (str proj-dir) "--source" source-arg
+                                    "--format" "html" "--out" (str site-dir) "--no-cache"])
+                r-chk (cli/run-cli ["render" "--project" (str proj-dir) "--source" source-arg
+                                    "--format" "html" "--out" (str site-dir) "--check" "--no-cache"])]
+            (is (= 0 (:exit r-json)) (pr-str r-json))
+            (is (= 0 (:exit r-md)) (pr-str r-md))
+            (is (= 0 (:exit r-md-show)) (pr-str r-md-show))
+            (is (= 0 (:exit r-sf)) (pr-str r-sf))
+            (is (= 0 (:exit r-dir)) (pr-str r-dir))
+            (is (= 0 (:exit r-chk)) (pr-str r-chk))
+            (is (= "rust-safety" (get-in (json/parse-string (:stdout r-json) true) [:document :id])))
+            (is (string/includes? (:stdout r-md) "clippy.unwrap_used"))
+            (is (not (string/includes? (:stdout r-md) "/Users/secret/internal/errors.md")))
+            (is (string/includes? (:stdout r-md) "[redacted-excerpt]"))
+            (is (not (string/includes? (:stdout r-md-show) "[redacted-excerpt]")))
+            (is (string/includes? (:stdout r-md-show) "docs/errors.md"))
+            (is (string/includes? (:stdout r-sf) "<div id=\"citena-viewer-root\"></div>"))
+            (is (string/includes? (:stdout r-sf) "<script id=\"citena-view-model\" type=\"application/json\">"))
+            (is (string/includes? (:stdout r-sf) "tailwindcss"))
+            (is (not (string/includes? (:stdout r-sf) "/nix/store")))
+            (doseq [f ["index.html" "view-model.json" "viewer.css" "viewer.js"]]
+              (is (bfs/exists? (.resolve site-dir f))))))
+
+        (testing "serve refuses non-loopback bind and invalid port fail-closed with exit 2"
+          (let [bad-bind (cli/run-cli ["serve" "--project" (str proj-dir) "--bind" "0.0.0.0" "--port" "0"])
+                bad-port (cli/run-cli ["serve" "--project" (str proj-dir) "--port" "-1"])]
+            (is (= 2 (:exit bad-bind)) (pr-str bad-bind))
+            (is (string/includes? (:stderr bad-bind) "serve/non-loopback-refused"))
+            (is (= 2 (:exit bad-port)) (pr-str bad-port))))
+
+        (testing "serve serves /, /viewer.js, /viewer.css, and /view-model.json with strict CSP over loopback"
+          (let [r-json (cli/run-cli ["render" "--project" (str proj-dir) "--source" source-arg
+                                     "--format" "json" "--no-cache"])
+                checked? (atom false)]
+            (binding [cli/*serve-fn*
+                      (fn [files opts]
+                        (let [srv-res (http-server/start-server! files opts)]
+                          (is (result/ok? srv-res) (pr-str srv-res))
+                          (let [{:keys [url stop!]} (:value srv-res)
+                                base (subs url 0 (dec (count url)))
+                                client (-> (HttpClient/newBuilder)
+                                           (.connectTimeout (Duration/ofSeconds 5))
+                                           (.build))]
+                            (try
+                              (when-let [on-ready (:on-ready opts)]
+                                (on-ready (select-keys (:value srv-res) [:host :port :url])))
+                              (doseq [route ["/" "/index.html" "/viewer.js" "/viewer.css" "/view-model.json"]]
+                                (let [resp (send-http client "GET" (str base route))]
+                                  (is (= 200 (:status resp)) route)
+                                  (is (= http-server/content-security-policy
+                                         (get-in resp [:headers "content-security-policy"]))
+                                      route)))
+                              (is (= (:stdout r-json)
+                                     (:body (send-http client "GET" (str base "/view-model.json")))))
+                              (is (= 405 (:status (send-http client "POST" (str base "/view-model.json")))))
+                              (is (= 404 (:status (send-http client "GET" (str base "/missing")))))
+                              (reset! checked? true)
+                              (result/ok (select-keys (:value srv-res) [:host :port :url]))
+                              (finally
+                                (stop!))))))]
+              (let [s-res (cli/run-cli ["serve" "--project" (str proj-dir) "--source" source-arg
+                                        "--port" "0" "--format" "json" "--no-cache"])]
+                (is (= 0 (:exit s-res)) (pr-str s-res))
+                (is (true? @checked?))))))))))

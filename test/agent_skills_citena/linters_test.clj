@@ -278,6 +278,49 @@
           (is (string/includes? md "Document every public Python module."))
           (is (not (string/includes? md "ruff.d100"))))))))
 
+(deftest effective-enforcement-for-view-model-test
+  (testing "returns nil when neither active rules nor enforcement are provided"
+    (is (nil? (linters/effective-enforcement-for-view-model [] nil))))
+
+  (testing "synthesizes schema-valid norma v1.0 enforcement from check-fragments when --enforcement is omitted"
+    (let [merged (linters/effective-enforcement-for-view-model sample-rules nil)]
+      (is (result/ok? (schema/validate-norma-effective-enforcement merged)) (pr-str merged))
+      (is (= "unverified" (get-in merged ["rule_summary" "ruff.e501" "wiring_status"])))
+      (is (= "deterministic" (get-in merged ["rule_summary" "ruff.e501" "highest_strength"])))
+      (is (= "fail_open" (get-in merged ["rule_summary" "ruff.e501" "fail_policy"])))
+      (is (= ["safety-01"] (get-in merged ["rule_summary" "clippy.unwrap_used" "traces_to"])))
+      (is (= 6 (count (get-in merged ["targets" "check_fragments" "periodic"]))))))
+
+  (testing "preserves authoritative --enforcement entries while enriching tool metadata and traces_to"
+    (let [enf {"schema_version" "1.0"
+               "targets" {}
+               "rule_summary" {"ruff.e501" {"highest_strength" "deterministic"
+                                            "enforced_buckets" ["in_loop"]
+                                            "advisory_buckets" []
+                                            "wiring_status" "verified"
+                                            "fail_policy" "fail_closed"
+                                            "has_non_bypassable_anchor" true
+                                            "capability_gaps" []
+                                            "bypass_surfaces" []}
+                               "clippy.unwrap_used" {"highest_strength" "deterministic"
+                                                     "enforced_buckets" []
+                                                     "advisory_buckets" ["periodic"]
+                                                     "wiring_status" "unverified"
+                                                     "fail_policy" "fail_open"
+                                                     "has_non_bypassable_anchor" false
+                                                     "capability_gaps" []
+                                                     "bypass_surfaces" []}}
+               "capability_gaps" []
+               "bypass_surfaces" []}
+          merged (linters/effective-enforcement-for-view-model sample-rules enf)]
+      (is (result/ok? (schema/validate-norma-effective-enforcement merged)) (pr-str merged))
+      (is (= "verified" (get-in merged ["rule_summary" "ruff.e501" "wiring_status"])))
+      (is (= ["in_loop"] (get-in merged ["rule_summary" "ruff.e501" "enforced_buckets"])))
+      (is (= "unverified" (get-in merged ["rule_summary" "clippy.unwrap_used" "wiring_status"])))
+      (is (= ["safety-01"] (get-in merged ["rule_summary" "clippy.unwrap_used" "traces_to"])))
+      (is (= "ruff" (get-in merged ["targets" "check_fragments" "in_loop" 0 "tool"])))
+      (is (contains? (get merged "rule_summary") "shellcheck.sc2086")))))
+
 (defspec check-fragments-order-invariance 30
   (prop/for-all [shuffled (gen/shuffle sample-rules)]
                 (let [r1 (linters/emit-linter-files sample-rules {:skill-name "composed"})

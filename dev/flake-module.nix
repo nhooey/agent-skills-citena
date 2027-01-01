@@ -29,7 +29,7 @@
         lockfile = ../deps-lock.json;
       };
 
-      cljSrc = lib.fileset.toSource {
+      cljBaseSrc = lib.fileset.toSource {
         root = ../.;
         fileset = lib.fileset.unions [
           ../.clj-kondo
@@ -43,6 +43,11 @@
           ../tools
         ];
       };
+
+      cljSrc = pkgs.runCommand "agent-skills-citena-clj-src" {
+        baseSrc = cljBaseSrc;
+        viewerAssets = inputs.citena.packages.${system}.citena-viewer-assets;
+      } (builtins.readFile ../nix/scripts/stage-viewer-assets.sh);
 
       supportsGraal = !(pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isx86_64);
 
@@ -128,6 +133,7 @@
         nix-hooks = import ../test/nix {
           inherit pkgs;
           agent-skills-citena = self.packages.${system}.default;
+          citenaSchemas = inputs.citena.packages.${system}.schemas;
           skillLib = self.lib;
           fixturesDir = ../spec/fixtures;
         };

@@ -25,7 +25,7 @@ nodes:
     children:
       - kind: prose
         id: prose-html-anchored
-        origin: derived
+        origin: cited
         verification_status: verified
         body: Pin HTML documentation sections with DOM exclusions so ambient navigation and timestamp churn do not trigger false drift.
         reasons:
@@ -37,7 +37,7 @@ nodes:
             notes: Anchored to article#spec with excluded chrome selectors.
       - kind: prose
         id: prose-absence-flag
-        origin: derived
+        origin: cited
         verification_status: unsupported
         body: Do not pass `--unsupported-flag` to flake commands because the pinned flag catalog omits it.
         citations:
@@ -47,7 +47,7 @@ nodes:
             notes: Pinned flag catalog omits --unsupported-flag.
       - kind: prose
         id: prose-unanchored-ref
-        origin: derived
+        origin: cited
         verification_status: partial
         body: Cross-check experimental CLI options against the release manual before adopting them.
         citations:

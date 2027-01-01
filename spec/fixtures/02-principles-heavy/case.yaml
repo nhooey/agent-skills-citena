@@ -4,12 +4,14 @@ as_of: "2026-05-01T00:00:00Z"
 all_profiles: true
 expected_exit: 0
 expected_files:
+  - CITATIONS.md
   - SKILL.md
   - handbook.md
   - model-tiers/compact.md
   - model-tiers/standard.md
   - provenance.yaml
   - rationale.md
+  - view-model.json
 compact_contains:
   - "<!-- tier: compact -->"
   - "Separate pure decision logic from effectful I/O boundaries"

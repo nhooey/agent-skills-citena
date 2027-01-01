@@ -10,7 +10,7 @@ title: Drift and Watch Gap Case
 nodes:
   - kind: prose
     id: prose-drifted-flag
-    origin: derived
+    origin: cited
     verification_status: verified
     body: Document supported flags from pinned upstream docs.
     citations:

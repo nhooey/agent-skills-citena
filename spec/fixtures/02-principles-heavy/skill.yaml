@@ -26,7 +26,7 @@ nodes:
         id: bib-functional-core
         work_id: work-functional-core
         witness_id: w-arch-book
-        origin: derived
+        origin: cited
         verification_status: verified
         body: Separate pure decision logic from effectful I/O boundaries so core behavior stays deterministic and testable without mocks.
         cue: Keep decision logic pure; isolate I/O in a thin shell.
@@ -40,7 +40,7 @@ nodes:
             notes: Foundational architectural pattern.
       - kind: prose
         id: prose-errors-as-values
-        origin: derived
+        origin: cited
         verification_status: verified
         traces_to:
           - bib-functional-core

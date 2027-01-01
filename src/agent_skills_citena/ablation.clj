@@ -162,24 +162,29 @@
                      (= "ablation" subj)))
                  entries))))))
 
-(defn- decode-ledger-for-ablation
-  [raw-ledger registry default-max-age-days]
-  (let [decoded (citena-schema/decode :citena/Ledger raw-ledger {:registry registry})]
-    (if (and (map? decoded) (vector? (:entries decoded)))
-      (update decoded :entries
-              (fn [entries]
-                (mapv (fn [entry]
-                        (if (map? entry)
-                          (cond-> entry
-                            (map? (:details entry))
-                            (update :details #(schema/decode :skill/AblationDetails % {:registry registry}))
+(defn decode-ablation-ledger
+  "Decodes `raw-ledger` against `:citena/Ledger` and decodes each entry's
+  `:details` against `:skill/AblationDetails` (optionally applying
+  `default-max-age-days` when `:max_age_days` is omitted)."
+  ([raw-ledger]
+   (decode-ablation-ledger raw-ledger (schema/build-registry) nil))
+  ([raw-ledger registry default-max-age-days]
+   (let [decoded (citena-schema/decode :citena/Ledger raw-ledger {:registry registry})]
+     (if (and (map? decoded) (vector? (:entries decoded)))
+       (update decoded :entries
+               (fn [entries]
+                 (mapv (fn [entry]
+                         (if (map? entry)
+                           (cond-> entry
+                             (map? (:details entry))
+                             (update :details #(schema/decode :skill/AblationDetails % {:registry registry}))
 
-                            (and (nil? (:max_age_days entry))
-                                 (some? default-max-age-days))
-                            (assoc :max_age_days default-max-age-days))
-                          entry))
-                      entries)))
-      decoded)))
+                             (and (nil? (:max_age_days entry))
+                                  (some? default-max-age-days))
+                             (assoc :max_age_days default-max-age-days))
+                           entry))
+                       entries)))
+       decoded))))
 
 (defn evaluate-ablation-entry
   "Evaluates reliability, cost, and profile invariants on a single
@@ -249,7 +254,7 @@
    (result/let-ok [thresholds (resolve-thresholds opts)]
      (let [registry (or (:registry opts) (schema/build-registry opts))
            target-hashes (compute-target-hashes (assoc opts :skill-filename (:skill_filename thresholds)))
-           decoded (decode-ledger-for-ablation raw-ledger registry (:max_age_days thresholds))
+           decoded (decode-ablation-ledger raw-ledger registry (:max_age_days thresholds))
            eval-opts (medley/assoc-some
                       {}
                       :as-of (:as-of opts)

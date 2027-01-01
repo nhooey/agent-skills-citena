@@ -5,11 +5,13 @@ ablation:
   min_trials_k: 5
   policy: warn
 emit:
+  citations_filename: CITATIONS.md
   handbook_filename: handbook.md
   provenance_filename: provenance.yaml
   rationale_filename: rationale.md
   schemas_dir: schemas
   skill_filename: SKILL.md
+  view_model_filename: view-model.json
 linter:
   check_fragments_filename: check-fragments.yaml
   default_skill_projection: agent_reason

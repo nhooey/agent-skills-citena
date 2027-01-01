@@ -12,10 +12,13 @@
   (:require
    [agent-skills-citena.ablation :as ablation]
    [agent-skills-citena.defaults :as defaults]
+   [agent-skills-citena.emit :as emit]
+   [agent-skills-citena.linters :as linters]
    [agent-skills-citena.profiles :as profiles]
    [agent-skills-citena.schema :as schema]
    [cheshire.core :as json]
    [citena.api :as citena-api]
+   [citena.emit.markdown :as emit-md]
    [citena.frontends.manifests :as manifests]
    [citena.ir :as ir]
    [citena.privacy :as privacy]
@@ -249,7 +252,7 @@
                                 :strict-ablation? :min-trials-k :min-pass-pow-k-lift
                                 :max-token-delta :max-age-days :profile :expected-profile
                                 :linter-check-fn :ablation-ledger :ablation-ledgers
-                                :extra-linter-targets :config :enforcement)
+                                :extra-linter-targets :config :enforcement :skill-transform)
                         (assoc :extension-keys ext-keys
                                :leaf-handlers leaf-handlers
                                :ledger-detail-schemas detail-schemas
@@ -350,6 +353,133 @@
            (prepare-citena-project-and-opts normalized manifest other-ledgers opts)]
        (citena-api/drift citena-project citena-opts)))))
 
+(defn- fallback-excerpts-from-ir
+  [ir-doc]
+  (if-not (and (map? ir-doc) (vector? (:nodes ir-doc)))
+    {}
+    (reduce (fn [acc {:keys [node]}]
+              (reduce (fn [m cit]
+                        (let [txt (or (:pinned_text cit) (:quote cit) "")]
+                          (cond-> m
+                            (some? (:id cit)) (assoc (:id cit) txt)
+                            (and (some? (:source_id cit))
+                                 (not (contains? m (:source_id cit))))
+                            (assoc (:source_id cit) txt))))
+                      acc
+                      (or (:citations node) [])))
+            {}
+            (ir/flatten-nodes ir-doc))))
+
+(defn- safe-linter-leaf-handlers
+  [opts]
+  (let [base (linters/leaf-handlers opts)
+        orig-render (get-in base [:linter_rule :render-markdown])]
+    (assoc-in base [:linter_rule :render-markdown]
+              (fn [node ctx]
+                (let [out (orig-render node ctx)]
+                  (when (string? out) out))))))
+
+(defn- target-ai-profiles
+  [manifest opts]
+  (let [profile-defs (profiles/normalize-profile-defs (:profile_defs manifest))
+        requested (:profile opts)]
+    (if (and (some? requested)
+             (not (profiles/complete-profile? requested))
+             (contains? profile-defs requested))
+      [requested]
+      (profiles/ordered-profile-names profile-defs))))
+
+(defn- check-skill-citation-leakage
+  [manifest ir citena-project citena-opts opts]
+  (let [compiled (:compiled-skill opts)
+        compiled-findings
+        (if (string? compiled)
+          (mapv (fn [{:keys [rule match description]}]
+                  {:code :emit/citation-leakage-in-skill
+                   :severity :error
+                   :profile (or (:profile opts) "compiled")
+                   :rule rule
+                   :match match
+                   :message (str "Forbidden provenance/citation token leaked into SKILL.md ("
+                                 description ": " (pr-str match) ")")
+                   :path [:skill "SKILL.md" rule]})
+                (emit/find-skill-citation-leakage compiled))
+          [])
+        ir-findings
+        (if (and (some? manifest) (some? ir))
+          (mapv (fn [{:keys [profile node-id rule match description]}]
+                  {:code :emit/citation-leakage-in-skill
+                   :severity :error
+                   :profile profile
+                   :rule rule
+                   :match match
+                   :message (str "Forbidden provenance/citation token leaked into skill node "
+                                 (pr-str node-id)
+                                 " for profile " (pr-str profile)
+                                 " (" description ": " (pr-str match) ")")
+                   :path [:skill profile node-id rule]})
+                (emit/find-active-ir-skill-leakage ir
+                                                   (:profile_defs manifest)
+                                                   (target-ai-profiles manifest opts)
+                                                   (:enforcement opts)))
+          [])
+        profile-findings
+        (if (and (some? manifest) (some? ir) (empty? ir-findings))
+          (let [profile-defs (profiles/normalize-profile-defs (:profile_defs manifest))
+                target-profiles (target-ai-profiles manifest opts)
+                fallback-excerpts (merge (fallback-excerpts-from-ir ir) (:excerpts opts))
+                compose-opts (-> citena-opts
+                                 (assoc :leaf-handlers (safe-linter-leaf-handlers opts)
+                                        :excerpts fallback-excerpts))
+                transform-fn (:skill-transform opts)]
+            (into []
+                  (mapcat
+                   (fn [pname]
+                     (let [pre-res (profiles/apply-cue-prepass
+                                    ir pname
+                                    {:profile-defs profile-defs
+                                     :enforcement (:enforcement opts)})]
+                       (when (result/ok? pre-res)
+                         (let [comp-res (citena-api/compose
+                                         (assoc citena-project :ir (:value pre-res))
+                                         (assoc compose-opts
+                                                :node-classifier
+                                                (profiles/make-node-classifier
+                                                 pname
+                                                 {:profile-defs profile-defs
+                                                  :enforcement (:enforcement opts)})
+                                                :ctx {:profile pname
+                                                      :enforcement (:enforcement opts)}))]
+                           (when (result/ok? comp-res)
+                             (let [raw-md (emit-md/render (:value comp-res)
+                                                          (select-keys compose-opts [:parsers]))
+                                   final-md (if (ifn? transform-fn)
+                                              (transform-fn raw-md (:value comp-res))
+                                              raw-md)]
+                               (mapv (fn [{:keys [rule match description]}]
+                                       {:code :emit/citation-leakage-in-skill
+                                        :severity :error
+                                        :profile pname
+                                        :rule rule
+                                        :match match
+                                        :message (str "Forbidden provenance/citation token leaked into SKILL.md for profile "
+                                                      (pr-str pname)
+                                                      " (" description ": " (pr-str match) ")")
+                                        :path [:skill pname rule]})
+                                     (emit/find-skill-citation-leakage final-md)))))))))
+                  target-profiles))
+          [])
+        all-findings (vec (concat compiled-findings ir-findings profile-findings))]
+    {:passed? (empty? all-findings)
+     :findings all-findings
+     :failures all-findings}))
+
+(defn- inline-hash-leakage-only?
+  [res]
+  (and (result/err? res)
+       (seq (:errors res))
+       (every? #(= :ir/inline-hash-leakage (:code %)) (:errors res))))
+
 (defn verify
   "Runs unified offline skill verification composing:
   - `agent-skills-citena.schema` manifest, fidelity-ladder, and `linter_rule` validation
@@ -358,6 +488,8 @@
   - `agent-skills-citena.ablation/verify-ablation` (honoring `ablation_policy`:
     `:warn` | `:strict` | `:off` and deterministic `:as-of`)
   - Optional `:linter-check-fn` hook for linter conflict checks
+  - Fail-closed `:emit/citation-leakage-in-skill` check over rendered AI-profile
+    `SKILL.md` outputs (and optional `:compiled-skill` / `:skill-transform`)
   - Executable observation parity summary (`observation` leaves, 4-state
     `verification_status`, and unified `release_range`)
 
@@ -369,9 +501,25 @@
                    manifest (parse-skill-manifest normalized opts)]
      (let [{:keys [ablation-ledgers other-ledgers]} (split-ledgers normalized opts)
            {:keys [envelope ir citena-project citena-opts]}
-           (prepare-citena-project-and-opts normalized manifest other-ledgers opts)]
+           (prepare-citena-project-and-opts normalized manifest other-ledgers opts)
+           leakage-report (check-skill-citation-leakage manifest ir citena-project citena-opts opts)
+           raw-citena-res (citena-api/verify citena-project citena-opts)
+           citena-res (if (and (not (:passed? leakage-report))
+                               (inline-hash-leakage-only? raw-citena-res))
+                        (result/ok {:passed false
+                                    :strict (boolean (:strict? opts))
+                                    :exit_code 1
+                                    :failures []
+                                    :policy_findings []
+                                    :unused_witnesses []
+                                    :drift {:summary {:total 0 :fresh 0 :ambient_update 0
+                                                      :context_drift 0 :quote_drift 0
+                                                      :unanchored 0 :watch_gaps 0 :failed 0}
+                                            :results []}
+                                    :ledgers []})
+                        raw-citena-res)]
        (result/let-ok [linter-report (check-linter-rules manifest ir opts)
-                       citena-report (citena-api/verify citena-project citena-opts)
+                       citena-report citena-res
                        ablation-report (ablation/verify-ablation ablation-ledgers opts)]
          (let [all-evaluated-ledgers (into (vec (:ledgers citena-report))
                                            (:ledgers ablation-report))
@@ -379,14 +527,17 @@
                                                              all-evaluated-ledgers)
                ablation-failure-codes (mapv :code (:failures ablation-report))
                linter-failure-codes (mapv :code (:failures linter-report))
+               leakage-failure-codes (mapv :code (:failures leakage-report))
                failures (vec (concat (:failures citena-report)
                                      ablation-failure-codes
-                                     linter-failure-codes))
+                                     linter-failure-codes
+                                     leakage-failure-codes))
                warnings (vec (concat (:warnings ablation-report)
                                      (:warnings linter-report)))
                passed? (and (true? (:passed citena-report))
                             (true? (:passed? ablation-report))
-                            (true? (:passed? linter-report)))]
+                            (true? (:passed? linter-report))
+                            (true? (:passed? leakage-report)))]
            (result/ok
             (medley/assoc-some
              {:passed? passed?
@@ -399,6 +550,7 @@
               :ledgers all-evaluated-ledgers
               :ablation ablation-report
               :linter linter-report
+              :leakage leakage-report
               :observations observations}
              :envelope envelope))))))))
 

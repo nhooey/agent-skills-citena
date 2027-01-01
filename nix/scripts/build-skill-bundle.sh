@@ -65,11 +65,17 @@ if [ -d "${work}/raw/model-tiers" ]; then
 fi
 
 mkdir -p "${out}/meta/${skillName}"
-for meta_file in rationale.md provenance.yaml handbook.md; do
-  if [ -f "${work}/raw/${meta_file}" ]; then
-    cp "${work}/raw/${meta_file}" "${out}/meta/${skillName}/${meta_file}"
+for required_meta in rationale.md provenance.yaml view-model.json CITATIONS.md; do
+  if [ ! -f "${work}/raw/${required_meta}" ]; then
+    printf 'Expected %s for skill %s\n' "${required_meta}" "${skillName}" >&2
+    exit 1
   fi
+  cp "${work}/raw/${required_meta}" "${out}/meta/${skillName}/${required_meta}"
 done
+
+if [ -f "${work}/raw/handbook.md" ]; then
+  cp "${work}/raw/handbook.md" "${out}/meta/${skillName}/handbook.md"
+fi
 
 if [ -d "${work}/raw/linters" ]; then
   mkdir -p "${out}/linters/${skillName}"
